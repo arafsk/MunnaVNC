@@ -227,6 +227,18 @@ async fn confirm(
         .await
         .map_err(|_| ApiError::Internal)?;
 
+    // Enabling a second factor must also invalidate sessions created with the
+    // password alone, or a stolen password keeps a live session forever (and
+    // rotation would keep renewing it). The session doing the enrollment stays.
+    if let Some(current) = auth::bearer_token(&headers) {
+        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?")
+            .bind(&user.id)
+            .bind(auth::hash_token(current))
+            .execute(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
+    }
+
     Ok(StatusCode::NO_CONTENT)
 }
 

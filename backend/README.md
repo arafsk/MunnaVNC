@@ -42,10 +42,13 @@ Auth is `Authorization: Bearer <token>`. Tokens are opaque 32-byte values; the
 server stores their SHA-256 hash, so a database leak does not leak usable
 tokens. Passwords are hashed with Argon2.
 
-Sessions last 30 days. `POST /refresh` rotates one: the old row is deleted and
-the replacement inserted in a single transaction, so two concurrent refreshes
-cannot both succeed and a token copied off the wire dies at the first legitimate
-rotation. The app exposes this as **Renew session** on the Account page.
+A session lasts 30 days from login. `POST /refresh` rotates it: the old row is
+deleted and the replacement inserted in one transaction with the **same**
+`created_at`/`expires_at`, so renewing issues a new secret without extending the
+session. The delete is conditional (`rows_affected() == 0` → 401), so a token
+cannot be exchanged twice and a token copied off the wire dies at the first
+legitimate rotation. The app exposes this as **Renew session** on the Account
+page.
 
 MFA is TOTP (SHA1, 6 digits, 30-second step, 1 step of skew). Once confirmed,
 `/login` returns a 5-minute `mfa_token` instead of a session token; exchange it
@@ -53,6 +56,8 @@ at `/mfa/login` with a current code to get the real session token. A challenge
 is single-use and burns after 5 wrong codes, and each accepted step is recorded
 so a code cannot be replayed. `/mfa/enroll` refuses while MFA is already enabled
 (changing an active factor needs a recovery flow, not yet implemented).
+Confirming MFA also deletes the account's other sessions, so a session created
+with a stolen password cannot outlive enrollment.
 
 Roles are ordered `owner > admin > member`. An admin may add/remove members but
 cannot grant admin or touch an admin/owner; only the owner can rename the org,

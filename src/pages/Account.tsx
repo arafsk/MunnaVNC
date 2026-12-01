@@ -90,7 +90,7 @@ export default function Account() {
     try {
       const outcome = await cloud.mfaLogin(mfaToken, code);
       setWarning(outcome.warning ?? null);
-      setUser(outcome.user ?? null);
+      setUser(outcome.user);
       setSessionError(null);
       setMfaToken(null);
       setCode("");
@@ -111,7 +111,7 @@ export default function Account() {
     try {
       const outcome = await cloud.refresh();
       setWarning(outcome.warning ?? null);
-      setUser(outcome.user ?? null);
+      setUser(outcome.user);
       setNotice("Session renewed — the previous token was revoked.");
     } catch (e) {
       setError(formatError(e));

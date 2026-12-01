@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CloudConfig, CloudUser, LoginOutcome } from "../types";
+import type { CloudConfig, CloudUser, LoginOutcome, SessionOutcome } from "../types";
 
 /** Typed wrappers over the account commands. */
 export const cloud = {
@@ -12,11 +12,11 @@ export const cloud = {
     invoke<LoginOutcome>("auth_login", { email, password }),
 
   mfaLogin: (mfaToken: string, code: string) =>
-    invoke<LoginOutcome>("auth_mfa_login", { mfaToken, code }),
+    invoke<SessionOutcome>("auth_mfa_login", { mfaToken, code }),
 
   me: () => invoke<CloudUser | null>("auth_me"),
 
-  refresh: () => invoke<LoginOutcome>("auth_refresh"),
+  refresh: () => invoke<SessionOutcome>("auth_refresh"),
 
   logout: () => invoke<void>("auth_logout"),
 };

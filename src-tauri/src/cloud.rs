@@ -154,6 +154,16 @@ pub struct LoginOutcome {
     pub warning: Option<String>,
 }
 
+/// Outcome of a command that always ends with a session: the MFA second step and
+/// token rotation. Unlike [`LoginOutcome`] there is no MFA branch to report.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionOutcome {
+    pub user: User,
+    /// Set when the session is live but could not be saved to the keychain.
+    pub warning: Option<String>,
+}
+
 fn config_file(app: &AppHandle) -> std::path::PathBuf {
     data_dir(app).join("cloud.json")
 }
@@ -241,16 +251,14 @@ pub async fn auth_mfa_login(
     state: State<'_, CloudState>,
     mfa_token: String,
     code: String,
-) -> Result<LoginOutcome, String> {
+) -> Result<SessionOutcome, String> {
     let (url, client) = target(&app)?;
     let (token, user) = client
         .mfa_login(&mfa_token, &code)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(LoginOutcome {
-        mfa_required: false,
-        mfa_token: None,
-        user: Some(user),
+    Ok(SessionOutcome {
+        user,
         warning: state.tokens.set(&url, &token).err(),
     })
 }
@@ -283,16 +291,14 @@ pub async fn auth_me(
 pub async fn auth_refresh(
     app: AppHandle,
     state: State<'_, CloudState>,
-) -> Result<LoginOutcome, String> {
+) -> Result<SessionOutcome, String> {
     let (url, client) = target(&app)?;
     let Some(token) = state.tokens.get(&url)? else {
         return Err("not signed in".into());
     };
     match client.refresh(&token).await {
-        Ok((fresh, user)) => Ok(LoginOutcome {
-            mfa_required: false,
-            mfa_token: None,
-            user: Some(user),
+        Ok((fresh, user)) => Ok(SessionOutcome {
+            user,
             warning: state.tokens.set(&url, &fresh).err(),
         }),
         Err(CloudError::Unauthorized) => {
@@ -305,7 +311,8 @@ pub async fn auth_refresh(
 }
 
 #[tauri::command]
-pub async fn auth_logout(app: AppHandle,
+pub async fn auth_logout(
+    app: AppHandle,
     state: State<'_, CloudState>,
 ) -> Result<(), String> {
     let url = normalize_base_url(&effective_base_url(&app)).map_err(|e| e.to_string())?;

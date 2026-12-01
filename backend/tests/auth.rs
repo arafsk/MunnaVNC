@@ -6,12 +6,20 @@ use axum::Router;
 use http_body_util::BodyExt;
 use munnavnc_server::{auth, db};
 use serde_json::{json, Value};
+use sqlx::Row;
 use tower::ServiceExt;
 
-async fn test_app() -> Router {
+async fn test_app_and_pool() -> (Router, sqlx::SqlitePool) {
     let pool = db::connect_in_memory().await.expect("in-memory db");
     db::migrate(&pool).await.expect("migrate");
-    auth::router(auth::AppState { pool })
+    (
+        auth::router(auth::AppState { pool: pool.clone() }),
+        pool,
+    )
+}
+
+async fn test_app() -> Router {
+    test_app_and_pool().await.0
 }
 
 fn post_json(uri: &str, body: Value) -> Request<Body> {
@@ -179,6 +187,38 @@ async fn refresh_rotates_the_token() {
             .unwrap()
             .status(),
         StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn refresh_keeps_the_original_expiry() {
+    let (app, pool) = test_app_and_pool().await;
+    let old = signed_in(&app, "e@e.e").await;
+
+    let before = sqlx::query("SELECT created_at, expires_at FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    let res = app
+        .clone()
+        .oneshot(post_auth("/refresh", &old))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let after = sqlx::query("SELECT created_at, expires_at FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // Rotation is a new secret for the same session, not a fresh 30 days.
+    assert_eq!(
+        before.get::<i64, _>("created_at"),
+        after.get::<i64, _>("created_at")
+    );
+    assert_eq!(
+        before.get::<i64, _>("expires_at"),
+        after.get::<i64, _>("expires_at")
     );
 }
 

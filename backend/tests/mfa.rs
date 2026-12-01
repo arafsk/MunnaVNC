@@ -308,3 +308,31 @@ async fn mfa_code_cannot_be_replayed() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn enabling_mfa_revokes_other_sessions() {
+    let app = test_app().await;
+    let enrolling = register_and_login(&app).await;
+    // A second session from the same password, as an attacker would hold.
+    let other = register_and_login(&app).await;
+    assert_ne!(enrolling, other);
+
+    enable_mfa(&app, &enrolling).await;
+
+    // The session that enabled MFA stays signed in; the other one is gone.
+    assert_eq!(
+        app.clone()
+            .oneshot(get_auth("/me", &enrolling))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.oneshot(get_auth("/me", &other))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}

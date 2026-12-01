@@ -131,18 +131,36 @@ pub(crate) fn hash_token(token: &str) -> String {
 
 pub(crate) const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-/// Mint a session token for `user_id` and persist its hash.
-pub(crate) async fn issue_session(pool: &SqlitePool, user_id: &str) -> Result<String, ApiError> {
-    let token = generate_token();
+/// Mint a session token for `user_id` with a fresh 30-day window.
+pub(crate) async fn issue_session<'e, E>(executor: E, user_id: &str) -> Result<String, ApiError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     let now = now_ms();
+    issue_session_with(executor, user_id, now, now + SESSION_TTL_MS).await
+}
+
+/// Mint a token with an explicit validity window. Rotation uses this to keep the
+/// session's original expiry: a renewed token is a new secret for the same
+/// session, not a fresh 30 days.
+pub(crate) async fn issue_session_with<'e, E>(
+    executor: E,
+    user_id: &str,
+    created_at: i64,
+    expires_at: i64,
+) -> Result<String, ApiError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let token = generate_token();
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
     )
     .bind(hash_token(&token))
     .bind(user_id)
-    .bind(now)
-    .bind(now + SESSION_TTL_MS)
-    .execute(pool)
+    .bind(created_at)
+    .bind(expires_at)
+    .execute(executor)
     .await
     .map_err(|_| ApiError::Internal)?;
     Ok(token)
@@ -189,7 +207,7 @@ pub(crate) async fn authenticate(state: &AppState, headers: &HeaderMap) -> Resul
     })
 }
 
-fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -300,28 +318,32 @@ async fn refresh(
     let old = bearer_token(&headers).ok_or(ApiError::Unauthorized)?;
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+
+    // Read the current window before deleting: the replacement inherits it, so
+    // renewing does not extend the session's lifetime.
+    let row = sqlx::query("SELECT created_at, expires_at FROM sessions WHERE token_hash = ?")
+        .bind(hash_token(old))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    let Some(row) = row else {
+        return Err(ApiError::Unauthorized);
+    };
+    let created_at: i64 = row.get("created_at");
+    let expires_at: i64 = row.get("expires_at");
+
     let deleted = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
         .bind(hash_token(old))
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
     if deleted.rows_affected() == 0 {
-        // A concurrent refresh already spent this token.
+        // A concurrent refresh already spent this token. `tx` is dropped
+        // without commit, so the DELETE rolls back and nothing is left live.
         return Err(ApiError::Unauthorized);
     }
 
-    let token = generate_token();
-    let now = now_ms();
-    sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(hash_token(&token))
-    .bind(&user.id)
-    .bind(now)
-    .bind(now + SESSION_TTL_MS)
-    .execute(&mut *tx)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+    let token = issue_session_with(&mut *tx, &user.id, created_at, expires_at).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
 
     Ok(Json(TokenResp { token, user }))
