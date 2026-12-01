@@ -49,6 +49,9 @@ jobs:
       - name: Typecheck frontend
         run: npx tsc --noEmit
 
+      - name: Backend tests
+        run: cargo test --manifest-path backend/Cargo.toml
+
       # rfb_live spawns python3 and writes to /tmp, so it is Unix-only.
       - name: Rust tests (macOS + Linux)
         if: matrix.platform != 'windows-latest'

@@ -25,6 +25,12 @@ dist-ssr
 
 # Rust build output
 src-tauri/target/
+backend/target/
+
+# Backend database files
+*.db
+*.db-shm
+*.db-wal
 
 # Local bundles
 bundle/
