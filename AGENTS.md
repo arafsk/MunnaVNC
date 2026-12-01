@@ -11,6 +11,7 @@ Cross-platform remote desktop (VNC client + server) on Tauri 2 + React 19 + Type
 - `src-tauri/src/server.rs` — Tauri commands `server_start` / `server_stop` / `server_status` / `chat_history` / `server_downloads`.
 - `src-tauri/src/lib.rs` — device/settings commands, JSON persistence, app state wiring.
 - `src-tauri/tests/` — `rfb_live.rs` (end-to-end viewer vs `rfb_test_server.py`), `server_loopback.rs`, `control_loopback.rs`.
+- `backend/` — `munnavnc-server`, a separate crate (own `Cargo.lock`): axum + SQLite account service for M4 (register/login, TOTP MFA, orgs/teams with roles). Run its tests from `backend/`.
 - `src/lib/{api,vnc,keysym}.ts` — typed IPC wrappers; `src/pages/*` — Home, Devices, Settings, Session, ServerPanel; `src/styles.css` — all styling.
 - `docker/linux-build.Dockerfile` — headless Linux `.deb` + `.AppImage` build.
 
@@ -23,6 +24,7 @@ Cross-platform remote desktop (VNC client + server) on Tauri 2 + React 19 + Type
 | Typecheck | `npx tsc --noEmit` |
 | Frontend build | `npm run build` (`tsc && vite build`) |
 | All tests | `cd src-tauri && cargo test` |
+| Backend tests | `cd backend && cargo test` |
 | Unit tests only | `cd src-tauri && cargo test --lib` |
 | Viewer live test | `cd src-tauri && cargo test --test rfb_live` |
 | Server loopback tests | `cd src-tauri && cargo test --test server_loopback` |
@@ -59,6 +61,7 @@ No linter or formatter is configured for TS or Rust; do not invent one.
 - `src-tauri/gen/schemas/` is generated for capability autocomplete — never hand-edit.
 - macOS host has only Command Line Tools, no full Xcode: builds work, signing/notarizing does not.
 - Linux bundles are arm64 unless built with `docker build --platform linux/amd64`.
+- `backend/` uses sqlx 0.9: `sqlx::query` only accepts **static** SQL strings (dynamic SQL is a compile error) — write a literal per statement. `db::connect` sets `create_if_missing`, so `DATABASE_URL=sqlite://<path>` creates the file on first run.
 
 ## Dev hooks (headless testing)
 
