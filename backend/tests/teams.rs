@@ -58,6 +58,16 @@ async fn signup(app: &Router, email: &str) -> String {
     body_json(res).await["token"].as_str().unwrap().to_string()
 }
 
+/// The user id behind a session token.
+async fn me_id(app: &Router, token: &str) -> String {
+    let res = app
+        .clone()
+        .oneshot(req("GET", "/me", Some(token), None))
+        .await
+        .unwrap();
+    body_json(res).await["id"].as_str().unwrap().to_string()
+}
+
 /// Create an org as `owner_token` and return its id.
 async fn create_org(app: &Router, owner_token: &str, name: &str) -> String {
     let res = app
@@ -313,4 +323,81 @@ async fn member_can_leave_and_only_owner_can_delete() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn admin_can_rename_org_but_member_cannot() {
+    let app = test_app().await;
+    let owner = signup(&app, "owner@example.com").await;
+    let admin = signup(&app, "admin@example.com").await;
+    let member = signup(&app, "member@example.com").await;
+    let org_id = create_org(&app, &owner, "Acme").await;
+    add_member(&app, &owner, &org_id, "admin@example.com", Some("admin")).await;
+    add_member(&app, &owner, &org_id, "member@example.com", None).await;
+
+    let res = app
+        .clone()
+        .oneshot(req(
+            "PATCH",
+            &format!("/orgs/{org_id}"),
+            Some(&admin),
+            Some(json!({"name": "Acme Renamed"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let res = app
+        .clone()
+        .oneshot(req("GET", &format!("/orgs/{org_id}"), Some(&owner), None))
+        .await
+        .unwrap();
+    assert_eq!(body_json(res).await["name"], "Acme Renamed");
+
+    let res = app
+        .oneshot(req(
+            "PATCH",
+            &format!("/orgs/{org_id}"),
+            Some(&member),
+            Some(json!({"name": "Nope"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn owner_can_transfer_ownership() {
+    let app = test_app().await;
+    let owner = signup(&app, "owner@example.com").await;
+    let heir = signup(&app, "heir@example.com").await;
+    let org_id = create_org(&app, &owner, "Acme").await;
+    add_member(&app, &owner, &org_id, "heir@example.com", None).await;
+    let heir_id = me_id(&app, &heir).await;
+
+    let res = app
+        .clone()
+        .oneshot(req(
+            "PATCH",
+            &format!("/orgs/{org_id}/members/{heir_id}"),
+            Some(&owner),
+            Some(json!({"role": "owner"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let res = app
+        .clone()
+        .oneshot(req("GET", &format!("/orgs/{org_id}"), Some(&heir), None))
+        .await
+        .unwrap();
+    assert_eq!(body_json(res).await["role"], "owner");
+
+    // The previous owner steps down to admin.
+    let res = app
+        .oneshot(req("GET", &format!("/orgs/{org_id}"), Some(&owner), None))
+        .await
+        .unwrap();
+    assert_eq!(body_json(res).await["role"], "admin");
 }

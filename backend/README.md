@@ -31,9 +31,10 @@ Environment variables (all optional):
 | POST | `/orgs` | Bearer | `{ name }` → the new org; caller becomes `owner` |
 | GET | `/orgs` | Bearer | orgs the caller belongs to, with their `role` |
 | GET | `/orgs/{id}` | Bearer | org detail + member list (members only) |
+| PATCH | `/orgs/{id}` | Bearer | `{ name }` → rename the org (admin/owner) |
 | DELETE | `/orgs/{id}` | Bearer | delete the org (owner only) |
 | POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`) |
-| PATCH | `/orgs/{id}/members/{user_id}` | Bearer | `{ role }` → change a role (owner only) |
+| PATCH | `/orgs/{id}/members/{user_id}` | Bearer | `{ role }` → change a role, or `"owner"` to transfer ownership (owner only) |
 | DELETE | `/orgs/{id}/members/{user_id}` | Bearer | remove a member; members may remove themselves |
 
 Auth is `Authorization: Bearer <token>`. Tokens are opaque 32-byte values; the
@@ -42,11 +43,15 @@ tokens. Passwords are hashed with Argon2.
 
 MFA is TOTP (SHA1, 6 digits, 30-second step, 1 step of skew). Once confirmed,
 `/login` returns a 5-minute `mfa_token` instead of a session token; exchange it
-at `/mfa/login` with a current code to get the real session token.
+at `/mfa/login` with a current code to get the real session token. A challenge
+is single-use and burns after 5 wrong codes, and each accepted step is recorded
+so a code cannot be replayed. `/mfa/enroll` refuses while MFA is already enabled
+(changing an active factor needs a recovery flow, not yet implemented).
 
 Roles are ordered `owner > admin > member`. An admin may add/remove members but
-cannot grant admin or touch an admin/owner; only the owner can change roles or
-delete the org. The owner can never be removed or demoted.
+cannot grant admin or touch an admin/owner; only the owner can rename the org,
+change roles, or delete it. The owner is never removed or demoted, and can hand
+ownership to another member (who becomes owner while the caller becomes admin).
 
 ## Test
 

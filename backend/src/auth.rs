@@ -121,6 +121,25 @@ pub(crate) fn hash_token(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
 }
 
+pub(crate) const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/// Mint a session token for `user_id` and persist its hash.
+pub(crate) async fn issue_session(pool: &SqlitePool, user_id: &str) -> Result<String, ApiError> {
+    let token = generate_token();
+    let now = now_ms();
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(hash_token(&token))
+    .bind(user_id)
+    .bind(now)
+    .bind(now + SESSION_TTL_MS)
+    .execute(pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    Ok(token)
+}
+
 fn hash_password(password: &str) -> Result<String, ApiError> {
     Argon2::default()
         .hash_password(password.as_bytes())
@@ -244,19 +263,7 @@ async fn login(
         }));
     }
 
-    let token = generate_token();
-    let now = now_ms();
-    let expires = now + 30 * 24 * 60 * 60 * 1000; // 30 days
-    sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(hash_token(&token))
-    .bind(&id)
-    .bind(now)
-    .bind(expires)
-    .execute(&state.pool)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+    let token = issue_session(&state.pool, &id).await?;
 
     Ok(Json(LoginResp {
         token: Some(token),

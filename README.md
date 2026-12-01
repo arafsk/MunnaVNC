@@ -17,7 +17,8 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
-| Teams, relay, E2E, MFA | ⏳ M4 |
+| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps) | ✅ **M4 slice, 20 tests** |
+| Teams client UI, relay, E2E | ⏳ M4 |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
 by host and port, not by stored device id alone.

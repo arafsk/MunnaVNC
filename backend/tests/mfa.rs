@@ -85,6 +85,22 @@ async fn register_and_login(app: &Router) -> String {
     body_json(res).await["token"].as_str().unwrap().to_string()
 }
 
+/// Log in with the password and return the MFA challenge token.
+async fn mfa_challenge(app: &Router) -> String {
+    let res = app
+        .clone()
+        .oneshot(post_json(
+            "/login",
+            json!({"email": "user@example.com", "password": "password123"}),
+        ))
+        .await
+        .unwrap();
+    body_json(res).await["mfa_token"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
 /// Enroll and confirm TOTP, returning the base32 secret.
 async fn enable_mfa(app: &Router, token: &str) -> String {
     let res = app
@@ -213,6 +229,80 @@ async fn mfa_login_rejects_unknown_challenge() {
         .oneshot(post_json(
             "/mfa/login",
             json!({"mfa_token": "not-a-real-challenge", "code": "123456"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn reenroll_refused_while_enabled() {
+    let app = test_app().await;
+    let token = register_and_login(&app).await;
+    enable_mfa(&app, &token).await;
+
+    // Re-enrolling must not be able to silently disable an active factor.
+    let res = app
+        .oneshot(post_auth("/mfa/enroll", &token, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn mfa_login_caps_attempts() {
+    let app = test_app().await;
+    let token = register_and_login(&app).await;
+    let secret = enable_mfa(&app, &token).await;
+    let mfa_token = mfa_challenge(&app).await;
+
+    for _ in 0..5 {
+        let res = app
+            .clone()
+            .oneshot(post_json(
+                "/mfa/login",
+                json!({"mfa_token": mfa_token, "code": "000000"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // The challenge is burned after the cap, so even a valid code fails.
+    let res = app
+        .oneshot(post_json(
+            "/mfa/login",
+            json!({"mfa_token": mfa_token, "code": current_code(&secret)}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn mfa_code_cannot_be_replayed() {
+    let app = test_app().await;
+    let token = register_and_login(&app).await;
+    let secret = enable_mfa(&app, &token).await;
+    let code = current_code(&secret);
+
+    let first = mfa_challenge(&app).await;
+    let res = app
+        .clone()
+        .oneshot(post_json(
+            "/mfa/login",
+            json!({"mfa_token": first, "code": code}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // A second challenge with the same code is a replay and must be refused.
+    let second = mfa_challenge(&app).await;
+    let res = app
+        .oneshot(post_json(
+            "/mfa/login",
+            json!({"mfa_token": second, "code": code}),
         ))
         .await
         .unwrap();

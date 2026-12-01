@@ -26,7 +26,7 @@ const ROLE_MEMBER: &str = "member";
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/orgs", post(create_org).get(list_orgs))
-        .route("/orgs/{id}", get(get_org).delete(delete_org))
+        .route("/orgs/{id}", get(get_org).patch(rename_org).delete(delete_org))
         .route("/orgs/{id}/members", post(add_member))
         .route(
             "/orgs/{id}/members/{user_id}",
@@ -63,9 +63,25 @@ async fn require_member(
     org_id: &str,
     user_id: &str,
 ) -> Result<String, ApiError> {
-    member_role(pool, org_id, user_id)
+    let role = member_role(pool, org_id, user_id)
         .await?
-        .ok_or(ApiError::Forbidden)
+        .ok_or(ApiError::Forbidden)?;
+    // A stored role outside the known set is corruption, not a low rank.
+    if rank(&role) == 0 {
+        return Err(ApiError::Internal);
+    }
+    Ok(role)
+}
+
+/// Validate a role that can be assigned to a member (not `owner`).
+fn assignable_role(role: &str) -> Result<(), ApiError> {
+    if matches!(role, ROLE_ADMIN | ROLE_MEMBER) {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(
+            "role must be admin or member".into(),
+        ))
+    }
 }
 
 async fn org_exists(pool: &SqlitePool, org_id: &str) -> Result<bool, ApiError> {
@@ -232,6 +248,37 @@ async fn get_org(
 }
 
 #[derive(Deserialize)]
+struct RenameOrgReq {
+    name: String,
+}
+
+async fn rename_org(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<RenameOrgReq>,
+) -> Result<StatusCode, ApiError> {
+    let user = auth::authenticate(&state, &headers).await?;
+    let role = require_member(&state.pool, &id, &user.id).await?;
+    if rank(&role) < rank(ROLE_ADMIN) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("org name required".into()));
+    }
+    sqlx::query("UPDATE orgs SET name = ? WHERE id = ?")
+        .bind(name)
+        .bind(&id)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
 struct AddMemberReq {
     email: String,
     #[serde(default)]
@@ -251,11 +298,7 @@ async fn add_member(
     }
 
     let role = req.role.unwrap_or_else(|| ROLE_MEMBER.to_string());
-    if !matches!(role.as_str(), ROLE_ADMIN | ROLE_MEMBER) {
-        return Err(ApiError::BadRequest(
-            "role must be admin or member".into(),
-        ));
-    }
+    assignable_role(&role)?;
     // An admin cannot grant admin; the caller must strictly outrank the role.
     if rank(&caller_role) <= rank(&role) {
         return Err(ApiError::Forbidden);
@@ -319,26 +362,48 @@ async fn change_role(
         return Err(ApiError::Forbidden);
     }
 
-    if !matches!(req.role.as_str(), ROLE_ADMIN | ROLE_MEMBER) {
-        return Err(ApiError::BadRequest(
-            "role must be admin or member".into(),
-        ));
-    }
-
     let target_role = member_role(&state.pool, &org_id, &user_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if target_role == ROLE_OWNER {
-        return Err(ApiError::Conflict("cannot change the owner's role".into()));
-    }
 
-    sqlx::query("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?")
-        .bind(&req.role)
-        .bind(&org_id)
-        .bind(&user_id)
-        .execute(&state.pool)
-        .await
-        .map_err(|_| ApiError::Internal)?;
+    match req.role.as_str() {
+        ROLE_OWNER => {
+            // Transfer ownership: the target becomes owner, the caller steps
+            // down to admin, so an org always has exactly one owner.
+            if user_id == caller.id || target_role == ROLE_OWNER {
+                return Err(ApiError::Conflict("already the owner".into()));
+            }
+            let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+            sqlx::query("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?")
+                .bind(ROLE_OWNER)
+                .bind(&org_id)
+                .bind(&user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| ApiError::Internal)?;
+            sqlx::query("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?")
+                .bind(ROLE_ADMIN)
+                .bind(&org_id)
+                .bind(&caller.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| ApiError::Internal)?;
+            tx.commit().await.map_err(|_| ApiError::Internal)?;
+        }
+        role => {
+            assignable_role(role)?;
+            if target_role == ROLE_OWNER {
+                return Err(ApiError::Conflict("cannot change the owner's role".into()));
+            }
+            sqlx::query("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?")
+                .bind(role)
+                .bind(&org_id)
+                .bind(&user_id)
+                .execute(&state.pool)
+                .await
+                .map_err(|_| ApiError::Internal)?;
+        }
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }
