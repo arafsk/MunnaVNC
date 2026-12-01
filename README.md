@@ -17,10 +17,10 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
-| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 35 backend tests** |
+| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 44 backend tests** |
 | **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, single-use token rotation, configurable server URL | ✅ **M4 slice, Account page + client probe** |
-| **Cloud device registry**: owned devices + per-user `view`/`control` shares, access tied to shared team membership, team section on the Devices page, view-only enforced in the session | ✅ **M4 slice, 10 device tests** |
-| Teams client UI, relay, E2E | ⏳ M4 |
+| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session | ✅ **M4 slice, 19 device tests** |
+| Relay, E2E | ⏳ M4 |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
 by host and port, not by stored device id alone.
@@ -41,7 +41,7 @@ backend/              munnavnc-server (axum + SQLite account service)
   src/auth.rs         register/login/refresh/logout/me
   src/mfa.rs          TOTP enroll/confirm/login
   src/teams.rs        orgs, members, roles
-  src/devices.rs      device registry + per-user shares
+  src/devices.rs      device registry + per-user grants (bound to a team)
 src/                  React 19 + TS UI
   App.tsx             shell, nav, theme
   pages/              Home, Devices, Recordings, Account, Settings
@@ -106,13 +106,22 @@ stops working immediately.
 Signed in, the **Devices** page gains a *Team devices* section. A device you add
 there lives in the backend, not in local JSON, and has to be shared explicitly
 with a teammate (`view` or `control`); nothing is visible to anyone until you
-grant it. Sharing requires a common org — the members list here is the same one
-the teams endpoints use.
+grant it. A grant is bound to one **team** — the Account page has a Teams panel
+where you create a team and add people by email — and the target has to be in
+that team already.
 
-The grant is re-checked on every read instead of being cached, so **Revoke** takes
-effect on the next device list fetch, and removing someone from the team cuts
-their device access with no cleanup step. A `view` grant opens the session with
-input forwarding disabled and a *view only* badge in the session bar.
+The grant is checked against that team on every read instead of being cached, so
+**Revoke** takes effect on the next device list fetch. It is also *durable*: when
+someone leaves the team, the grant row is deleted with the membership, so it does
+not come back if they are added again later — and a team that did not exist when
+the grant was made cannot revive it either.
+
+A `view` grant opens the session with input forwarding disabled (pointer,
+wheel, keyboard and file transfer) and a *view only* badge in the session bar.
+That gate lives in this client: the host's VNC server does not know about the
+grant, so anyone who knows the host and port can still connect with a different
+VNC client. Carrying the grant into the connection path is part of the relay and
+E2E work.
 
 Local devices are untouched by all of this and stay in `devices.json`.
 

@@ -32,14 +32,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("DEVICE_UPDATED {} port={}", updated.name, updated.port);
 
             client.delete_device(&token, &device.id).await?;
+            let still_listed = client
+                .list_devices(&token)
+                .await?
+                .iter()
+                .any(|d| d.id == device.id);
             println!(
                 "DEVICE_DELETED {}",
-                if client.list_devices(&token).await?.is_empty() {
-                    "empty"
-                } else {
-                    "still-listed"
-                }
+                if still_listed { "still-listed" } else { "gone" }
             );
+
+            // Teams: the registry is only shareable through one, so check the
+            // team endpoints the client now uses too.
+            let team = client.create_team(&token, "Probe Team").await?;
+            println!("TEAM_CREATED {} role={}", team.name, team.role);
+            let detail = client.team_detail(&token, &team.id).await?;
+            println!("TEAM_MEMBERS {}", detail.members.len());
+            println!("TEAM_LIST {}", client.list_teams(&token).await?.len());
 
             let (fresh, user) = client.refresh(&token).await?;
             println!("REFRESH_OK {}", user.email);

@@ -198,6 +198,8 @@ export default function Session({
   };
 
   const sendFile = async () => {
+    // Writing a file onto the host is control, not view.
+    if (viewOnly) return;
     setChatError(null);
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
@@ -253,9 +255,11 @@ export default function Session({
           <button className="btn" onClick={() => setChatOpen(!chatOpen)}>
             {chatOpen ? "Hide chat" : "Chat"}
           </button>
-          <button className="btn" onClick={sendFile}>
-            Send file
-          </button>
+          {!viewOnly && (
+            <button className="btn" onClick={sendFile}>
+              Send file
+            </button>
+          )}
           <button
             className={`btn${recording ? " btn-danger" : ""}`}
             onClick={toggleRecording}

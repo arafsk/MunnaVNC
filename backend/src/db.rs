@@ -115,7 +115,8 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         "CREATE TABLE IF NOT EXISTS device_shares (
             device_id  TEXT NOT NULL,
             user_id    TEXT NOT NULL,
-            permission TEXT NOT NULL,
+            org_id     TEXT NOT NULL,
+            permission TEXT NOT NULL CHECK (permission IN ('view','control')),
             created_at INTEGER NOT NULL,
             PRIMARY KEY (device_id, user_id)
         )",
@@ -123,6 +124,65 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
 
+    // Databases created before the grant was bound to an org are rebuilt, so
+    // the permission constraint and the org column exist everywhere.
+    ensure_device_shares(pool).await?;
+
+    sqlx::query("CREATE INDEX IF NOT EXISTS device_shares_user ON device_shares(user_id)")
+        .execute(pool)
+        .await?;
+
+    Ok(())
+}
+
+/// Bring `device_shares` up to the current shape.
+///
+/// The table gained two things after it was introduced: `org_id` (the team a
+/// grant was made through, which is what makes a revoke durable) and a
+/// `CHECK` on the permission. SQLite cannot add a constraint to an existing
+/// table, so the table is rebuilt. Rows from the old shape keep their
+/// permission but get an empty `org_id`, which matches no team: they are
+/// dormant, never live.
+async fn ensure_device_shares(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'device_shares'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let sql: String = row.get("sql");
+    if sql.contains("org_id") && sql.contains("CHECK") {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await?;
+    sqlx::query("ALTER TABLE device_shares RENAME TO device_shares_old")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE device_shares (
+            device_id  TEXT NOT NULL,
+            user_id    TEXT NOT NULL,
+            org_id     TEXT NOT NULL,
+            permission TEXT NOT NULL CHECK (permission IN ('view','control')),
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (device_id, user_id)
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO device_shares (device_id, user_id, org_id, permission, created_at)
+         SELECT device_id, user_id, '', permission, created_at FROM device_shares_old",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DROP TABLE device_shares_old")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 

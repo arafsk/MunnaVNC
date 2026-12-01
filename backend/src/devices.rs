@@ -1,8 +1,11 @@
 //! Cloud device registry: devices owned by an account and shared per user.
 //!
-//! Access is re-checked on every read: a share only counts while the owner and
-//! the viewer still belong to a common org. Removing someone from a team
-//! therefore revokes device access immediately, with nothing to clean up.
+//! A grant is bound to the org it was made through and is re-checked on every
+//! read: it only counts while the device owner and the grantee are still
+//! members of that org. Removing someone from the team therefore revokes
+//! device access at once, and it revokes it *durably* — the grant row is
+//! dropped with the membership, so neither re-adding the member nor creating
+//! a new team can re-arm it.
 
 use axum::{
     extract::{Path, State},
@@ -14,11 +17,15 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 
 use crate::auth::{self, ApiError, AppState};
-use crate::teams;
+use crate::teams::{self, ROLE_OWNER};
 
-pub(crate) const ROLE_OWNER: &str = "owner";
-pub(crate) const PERM_VIEW: &str = "view";
-pub(crate) const PERM_CONTROL: &str = "control";
+const PERM_VIEW: &str = "view";
+const PERM_CONTROL: &str = "control";
+
+/// One message for "no such account" and "no team in common": the endpoint
+/// must not be an oracle for which addresses have accounts.
+const NO_SHARED_TEAM: &str =
+    "that address shares no team with you — they have to join one of your teams first";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -34,7 +41,7 @@ pub(crate) fn routes() -> Router<AppState> {
 // ---------- types ----------
 
 #[derive(Serialize)]
-pub(crate) struct Device {
+struct Device {
     pub id: String,
     pub name: String,
     pub host: String,
@@ -63,13 +70,22 @@ struct UpdateDeviceReq {
 struct ShareReq {
     email: String,
     permission: String,
+    /// The team to grant through. When omitted the oldest team both of them
+    /// belong to is used.
+    #[serde(default)]
+    org_id: Option<String>,
 }
 
 #[derive(Serialize)]
-pub(crate) struct Share {
+struct Share {
     pub user_id: String,
     pub email: String,
     pub permission: String,
+    /// The team the grant was made through.
+    pub org_id: String,
+    pub org_name: Option<String>,
+    /// Whether the grant still grants access.
+    pub active: bool,
 }
 
 #[derive(Deserialize)]
@@ -214,18 +230,17 @@ async fn list_devices(
     .await
     .map_err(|_| ApiError::Internal)?;
 
-    // A share only counts while owner and viewer still share an org.
+    // A grant counts while the owner and the viewer are still members of the
+    // org it was made through. Both joins are on the org_members primary key,
+    // so the predicate cannot duplicate a row.
     let shared = sqlx::query(
         "SELECT d.id, d.name, d.host, d.port, d.owner_id, u.email AS owner_email,
                 s.permission AS permission
          FROM devices d
          JOIN users u ON u.id = d.owner_id
          JOIN device_shares s ON s.device_id = d.id AND s.user_id = ?
-         WHERE EXISTS (
-             SELECT 1 FROM org_members a
-             JOIN org_members b ON a.org_id = b.org_id
-             WHERE a.user_id = d.owner_id AND b.user_id = ?
-         )
+         JOIN org_members viewer ON viewer.org_id = s.org_id AND viewer.user_id = ?
+         JOIN org_members owner ON owner.org_id = s.org_id AND owner.user_id = d.owner_id
          ORDER BY d.name",
     )
     .bind(&user.id)
@@ -254,39 +269,50 @@ async fn update_device(
     let user = auth::authenticate(&state, &headers).await?;
     require_owner(&state.pool, &id, &user.id).await?;
 
-    let row = sqlx::query("SELECT name, host, port FROM devices WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.pool)
-        .await
-        .map_err(|_| ApiError::Internal)?;
-    let name: String = match req.name {
-        Some(name) => clean_name(&name)?,
-        None => row.get("name"),
+    // Only the fields that were sent are written, so two concurrent patches
+    // cannot revert each other's change.
+    let name = match req.name {
+        Some(name) => Some(clean_name(&name)?),
+        None => None,
     };
-    let host: String = match req.host {
-        Some(host) => clean_host(&host)?,
-        None => row.get("host"),
+    let host = match req.host {
+        Some(host) => Some(clean_host(&host)?),
+        None => None,
     };
-    let port: i64 = match req.port {
-        Some(port) => clean_port(port)?,
-        None => row.get("port"),
+    let port = match req.port {
+        Some(port) => Some(clean_port(port)?),
+        None => None,
     };
 
-    sqlx::query("UPDATE devices SET name = ?, host = ?, port = ?, updated_at = ? WHERE id = ?")
-        .bind(&name)
-        .bind(&host)
-        .bind(port)
-        .bind(auth::now_ms())
+    sqlx::query(
+        "UPDATE devices
+         SET name = COALESCE(?, name),
+             host = COALESCE(?, host),
+             port = COALESCE(?, port),
+             updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(&name)
+    .bind(&host)
+    .bind(port)
+    .bind(auth::now_ms())
+    .bind(&id)
+    .execute(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+
+    let row = sqlx::query("SELECT name, host, port FROM devices WHERE id = ?")
         .bind(&id)
-        .execute(&state.pool)
+        .fetch_optional(&state.pool)
         .await
-        .map_err(|_| ApiError::Internal)?;
+        .map_err(|_| ApiError::Internal)?
+        .ok_or(ApiError::NotFound)?;
 
     Ok(Json(Device {
         id,
-        name,
-        host,
-        port,
+        name: row.get("name"),
+        host: row.get("host"),
+        port: row.get("port"),
         owner_id: user.id,
         owner_email: user.email,
         role: ROLE_OWNER.to_string(),
@@ -334,8 +360,10 @@ async fn share_device(
         .fetch_optional(&state.pool)
         .await
         .map_err(|_| ApiError::Internal)?;
+    // An unknown address and a known address without a shared team answer the
+    // same way, so this endpoint cannot be used to probe for accounts.
     let Some(target) = target else {
-        return Err(ApiError::NotFound);
+        return Err(ApiError::BadRequest(NO_SHARED_TEAM.into()));
     };
     let target_id: String = target.get("id");
 
@@ -344,20 +372,35 @@ async fn share_device(
             "the device already belongs to you".into(),
         ));
     }
-    if !teams::shares_org(&state.pool, &owner.id, &target_id).await? {
-        return Err(ApiError::BadRequest(
-            "devices can only be shared with members of a shared team".into(),
-        ));
-    }
 
-    // Re-sharing updates the permission instead of failing.
+    // The grant is bound to one org, so it can only be re-armed by joining
+    // that same org again — and leaving it deletes the grant outright.
+    let org_id = match req.org_id {
+        Some(org_id) => {
+            let owner_in = teams::is_member(&state.pool, &org_id, &owner.id).await?;
+            let target_in = teams::is_member(&state.pool, &org_id, &target_id).await?;
+            if !owner_in || !target_in {
+                return Err(ApiError::BadRequest(NO_SHARED_TEAM.into()));
+            }
+            org_id
+        }
+        None => match teams::common_org(&state.pool, &owner.id, &target_id).await? {
+            Some(org_id) => org_id,
+            None => return Err(ApiError::BadRequest(NO_SHARED_TEAM.into())),
+        },
+    };
+
+    // Re-sharing updates the permission and the team instead of failing.
     sqlx::query(
-        "INSERT INTO device_shares (device_id, user_id, permission, created_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(device_id, user_id) DO UPDATE SET permission = excluded.permission",
+        "INSERT INTO device_shares (device_id, user_id, org_id, permission, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(device_id, user_id) DO UPDATE SET
+             permission = excluded.permission,
+             org_id = excluded.org_id",
     )
     .bind(&id)
     .bind(&target_id)
+    .bind(&org_id)
     .bind(&permission)
     .bind(auth::now_ms())
     .execute(&state.pool)
@@ -377,9 +420,19 @@ async fn list_shares(
     let owner = auth::authenticate(&state, &headers).await?;
     require_owner(&state.pool, &id, &owner.id).await?;
 
+    // A grant that lost its team (or the owner left it) is listed as inactive
+    // rather than silently dropped: the owner has to see that access ended.
     let rows = sqlx::query(
-        "SELECT s.user_id, u.email, s.permission
-         FROM device_shares s JOIN users u ON u.id = s.user_id
+        "SELECT s.user_id, u.email, s.permission, s.org_id, o.name AS org_name,
+                CASE WHEN EXISTS (SELECT 1 FROM org_members m
+                                  WHERE m.org_id = s.org_id AND m.user_id = s.user_id)
+                      AND EXISTS (SELECT 1 FROM org_members m
+                                  WHERE m.org_id = s.org_id AND m.user_id = d.owner_id)
+                     THEN 1 ELSE 0 END AS active
+         FROM device_shares s
+         JOIN users u ON u.id = s.user_id
+         JOIN devices d ON d.id = s.device_id
+         LEFT JOIN orgs o ON o.id = s.org_id
          WHERE s.device_id = ?
          ORDER BY u.email",
     )
@@ -394,6 +447,9 @@ async fn list_shares(
                 user_id: row.get("user_id"),
                 email: row.get("email"),
                 permission: row.get("permission"),
+                org_id: row.get("org_id"),
+                org_name: row.get("org_name"),
+                active: row.get::<i64, _>("active") != 0,
             })
             .collect(),
     ))
@@ -408,6 +464,25 @@ async fn update_share(
     let owner = auth::authenticate(&state, &headers).await?;
     require_owner(&state.pool, &id, &owner.id).await?;
     let permission = clean_permission(&req.permission)?;
+
+    let row = sqlx::query("SELECT org_id FROM device_shares WHERE device_id = ? AND user_id = ?")
+        .bind(&id)
+        .bind(&user_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    let Some(row) = row else {
+        return Err(ApiError::NotFound);
+    };
+    let org_id: String = row.get("org_id");
+
+    // Upgrading someone who has left the team would re-arm the grant the
+    // moment they come back.
+    if !teams::is_member(&state.pool, &org_id, &user_id).await? {
+        return Err(ApiError::BadRequest(
+            "that person is no longer in the team this grant was made through".into(),
+        ));
+    }
 
     let result = sqlx::query("UPDATE device_shares SET permission = ? WHERE device_id = ? AND user_id = ?")
         .bind(&permission)

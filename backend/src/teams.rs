@@ -18,7 +18,7 @@ use sqlx::{Row, SqlitePool};
 
 use crate::auth::{self, ApiError, AppState};
 
-const ROLE_OWNER: &str = "owner";
+pub(crate) const ROLE_OWNER: &str = "owner";
 const ROLE_ADMIN: &str = "admin";
 const ROLE_MEMBER: &str = "member";
 
@@ -84,14 +84,22 @@ fn assignable_role(role: &str) -> Result<(), ApiError> {
     }
 }
 
-/// Whether two users belong to at least one org together. Device shares are
-/// only valid while this holds, so removing someone from a team revokes device
-/// access immediately.
-pub(crate) async fn shares_org(pool: &SqlitePool, a: &str, b: &str) -> Result<bool, ApiError> {
+/// The id of an org both users belong to, if any.
+///
+/// This is the single "do they share a team" predicate in the backend: the
+/// device registry binds every grant to one such org, so a grant can never be
+/// re-armed by a team that did not exist when it was made. The oldest common
+/// org wins, so the same pair always resolves to the same team.
+pub(crate) async fn common_org(
+    pool: &SqlitePool,
+    a: &str,
+    b: &str,
+) -> Result<Option<String>, ApiError> {
     let row = sqlx::query(
-        "SELECT 1 FROM org_members x
-         JOIN org_members y ON x.org_id = y.org_id
-         WHERE x.user_id = ? AND y.user_id = ?
+        "SELECT o.id FROM orgs o
+         JOIN org_members x ON x.org_id = o.id AND x.user_id = ?
+         JOIN org_members y ON y.org_id = o.id AND y.user_id = ?
+         ORDER BY o.created_at, o.id
          LIMIT 1",
     )
     .bind(a)
@@ -99,7 +107,16 @@ pub(crate) async fn shares_org(pool: &SqlitePool, a: &str, b: &str) -> Result<bo
     .fetch_optional(pool)
     .await
     .map_err(|_| ApiError::Internal)?;
-    Ok(row.is_some())
+    Ok(row.map(|r| r.get::<String, _>("id")))
+}
+
+/// Whether `user_id` is a member of `org_id`.
+pub(crate) async fn is_member(
+    pool: &SqlitePool,
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, ApiError> {
+    Ok(member_role(pool, org_id, user_id).await?.is_some())
 }
 
 async fn org_exists(pool: &SqlitePool, org_id: &str) -> Result<bool, ApiError> {
@@ -452,12 +469,28 @@ async fn remove_member(
         }
     }
 
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     sqlx::query("DELETE FROM org_members WHERE org_id = ? AND user_id = ?")
         .bind(&org_id)
         .bind(&user_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
+    // A grant made through this org dies with the membership. Dropping the row
+    // (instead of only ignoring it) is what makes the revoke durable: neither
+    // re-adding the member nor creating a new team can re-arm it.
+    sqlx::query(
+        "DELETE FROM device_shares
+         WHERE org_id = ?
+           AND (user_id = ? OR device_id IN (SELECT id FROM devices WHERE owner_id = ?))",
+    )
+    .bind(&org_id)
+    .bind(&user_id)
+    .bind(&user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -475,6 +508,12 @@ async fn delete_org(
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     sqlx::query("DELETE FROM org_members WHERE org_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    // Grants bound to this org go with it.
+    sqlx::query("DELETE FROM device_shares WHERE org_id = ?")
         .bind(&id)
         .execute(&mut *tx)
         .await

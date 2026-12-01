@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CloudUser } from "../types";
+import type { CloudUser, Team, TeamDetail } from "../types";
 import { cloud } from "../lib/cloud";
 import { formatError } from "../lib/api";
 
@@ -300,7 +300,197 @@ export default function Account() {
             )}
           </section>
         )}
+
+        {user && <TeamsPanel />}
       </div>
     </>
+  );
+}
+
+/**
+ * Teams: the groups a device grant can be bound to.
+ *
+ * Sharing needs two accounts in the same team, so this is the piece that
+ * makes the registry usable without a curl against the backend.
+ */
+function TeamsPanel() {
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [selected, setSelected] = useState("");
+  const [detail, setDetail] = useState<TeamDetail | null>(null);
+  const [newName, setNewName] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadTeams = useCallback(async () => {
+    try {
+      const list = await cloud.listTeams();
+      setTeams(list);
+      setSelected((cur) => (cur && list.some((t) => t.id === cur) ? cur : list[0]?.id || ""));
+    } catch (e) {
+      setError(formatError(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTeams();
+  }, [loadTeams]);
+
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null);
+      return;
+    }
+    let cancelled = false;
+    cloud
+      .teamDetail(selected)
+      .then((d) => {
+        if (!cancelled) setDetail(d);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(formatError(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  async function create() {
+    setError(null);
+    setBusy(true);
+    try {
+      const team = await cloud.createTeam(newName.trim());
+      setNewName("");
+      await loadTeams();
+      setSelected(team.id);
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addMember() {
+    if (!selected) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await cloud.addTeamMember(selected, memberEmail.trim());
+      setMemberEmail("");
+      setDetail(await cloud.teamDetail(selected));
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMember(userId: string) {
+    if (!selected) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await cloud.removeTeamMember(selected, userId);
+      setDetail(await cloud.teamDetail(selected));
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>Teams</h2>
+      {error && <div className="error" style={{ marginBottom: 10 }}>{error}</div>}
+
+      {teams.length === 0 ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          You are not in a team yet. A team is what makes a device shareable: a grant is
+          bound to one team, and it ends when the other person leaves it.
+        </p>
+      ) : (
+        <>
+          <div className="field">
+            <label htmlFor="team-pick">Team</label>
+            <select
+              id="team-pick"
+              className="input"
+              value={selected}
+              onChange={(e) => setSelected(e.target.value)}
+            >
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} — {t.role}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="team-members">
+            {detail?.members.map((m) => (
+              <div className="team-member" key={m.userId}>
+                <span className="ellipsis">{m.email}</span>
+                <span className="badge">{m.role}</span>
+                {m.role !== "owner" && (
+                  <button
+                    className="btn btn-ghost btn-danger"
+                    disabled={busy}
+                    onClick={() => removeMember(m.userId)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="field" style={{ marginTop: 12 }}>
+        <label htmlFor="team-name">New team</label>
+        <input
+          id="team-name"
+          className="input"
+          value={newName}
+          placeholder="Studio"
+          onChange={(e) => setNewName(e.target.value)}
+        />
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <button
+          className="btn btn-primary"
+          disabled={busy || !newName.trim()}
+          onClick={create}
+        >
+          Create team
+        </button>
+      </div>
+
+      {selected && (
+        <>
+          <div className="field" style={{ marginTop: 14 }}>
+            <label htmlFor="member-email">Add a member by email</label>
+            <input
+              id="member-email"
+              className="input"
+              type="email"
+              value={memberEmail}
+              placeholder="teammate@example.com"
+              onChange={(e) => setMemberEmail(e.target.value)}
+            />
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <button
+              className="btn"
+              disabled={busy || !memberEmail.trim()}
+              onClick={addMember}
+            >
+              Add member
+            </button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

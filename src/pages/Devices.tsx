@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CloudDevice, Device, DevicePermission, DeviceShare } from "../types";
+import type { CloudDevice, Device, DevicePermission, DeviceShare, Team } from "../types";
+import { isViewOnlyRole } from "../types";
 import { api, formatError, newId } from "../lib/api";
 import { cloud } from "../lib/cloud";
 
@@ -45,12 +46,17 @@ export default function Devices({
   const [loaded, setLoaded] = useState(false);
 
   // --- cloud (team) devices ---
-  const [cloudDevices, setCloudDevices] = useState<CloudDevice[] | null>(null);
+  /** The last list that loaded. A failed fetch never empties it. */
+  const [cloudDevices, setCloudDevices] = useState<CloudDevice[]>([]);
+  /** `null` until we know; `false` means nobody is signed in. */
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  /** The last failure of a cloud call, shown next to the panel. */
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudEditing, setCloudEditing] = useState<CloudDevice | null>(null);
   const [creatingCloud, setCreatingCloud] = useState(false);
   const [sharing, setSharing] = useState<CloudDevice | null>(null);
-  const [deleting, setDeleting] = useState<CloudDevice | null>(null);
+  /** Device awaiting removal — local or cloud. */
+  const [removing, setRemoving] = useState<{ kind: "local"; device: Device } | { kind: "cloud"; device: CloudDevice } | null>(null);
 
   useEffect(() => {
     api
@@ -62,19 +68,21 @@ export default function Devices({
 
   const refreshCloud = useCallback(async () => {
     try {
-      setCloudDevices(await cloud.devices());
-      setSignedIn(true);
-    } catch (e) {
-      const message = formatError(e);
-      // "not signed in" is the normal case, not an error worth shouting about.
-      if (message.toLowerCase().includes("sign in")) {
+      const list = await cloud.listDevices();
+      if (list === null) {
+        // Signed out: the backend has no session for this server.
         setSignedIn(false);
         setCloudDevices([]);
-      } else {
-        setSignedIn(true);
-        setCloudDevices([]);
-        setError(message);
+        setCloudError(null);
+        return;
       }
+      setCloudDevices(list);
+      setSignedIn(true);
+      setCloudError(null);
+    } catch (e) {
+      // Keep the last good list: a failed fetch is not an empty registry.
+      setCloudError(formatError(e));
+      setSignedIn((cur) => cur ?? true);
     }
   }, []);
 
@@ -97,7 +105,7 @@ export default function Devices({
 
   const shownCloud = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (cloudDevices ?? []).filter(
+    return cloudDevices.filter(
       (d) =>
         !q ||
         d.name.toLowerCase().includes(q) ||
@@ -139,7 +147,6 @@ export default function Devices({
       setError(formatError(e));
     }
   }
-
   async function probe(d: Device) {
     setBusy(d.id);
     setNotice(null);
@@ -183,14 +190,14 @@ export default function Devices({
     setError(null);
     try {
       await cloud.deleteDevice(d.id);
-      setDeleting(null);
+      setRemoving(null);
       await refreshCloud();
     } catch (e) {
       setError(formatError(e));
     }
   }
 
-  const cloudCount = cloudDevices?.length ?? 0;
+  const cloudCount = cloudDevices.length;
 
   return (
     <>
@@ -226,37 +233,10 @@ export default function Devices({
       </div>
 
       {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
-      {notice && (
-        <div
-          style={{
-            marginBottom: 12,
-            padding: "8px 10px",
-            borderRadius: 8,
-            fontSize: 12,
-            border: "1px solid var(--border)",
-            background: "var(--panel-2)",
-            color: "var(--muted)",
-          }}
-        >
-          {notice}
-        </div>
-      )}
+      {notice && <div className="banner">{notice}</div>}
 
       {signedIn === false && (
-        <div
-          style={{
-            marginBottom: 12,
-            padding: "8px 10px",
-            borderRadius: 8,
-            fontSize: 12,
-            border: "1px solid var(--border)",
-            background: "var(--panel-2)",
-            color: "var(--muted)",
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-          }}
-        >
+        <div className="banner banner-row">
           <span>Sign in to see devices your team shares with you.</span>
           {onGoAccount && (
             <button className="btn btn-ghost" onClick={onGoAccount}>
@@ -267,31 +247,23 @@ export default function Devices({
       )}
 
       {signedIn && (
-        <div className="panel" style={{ padding: 0, overflow: "hidden", marginBottom: 16 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "10px 12px",
-              borderBottom: "1px solid var(--border)",
-            }}
-          >
-            <strong style={{ fontSize: 13 }}>Team devices</strong>
-            <span style={{ fontSize: 12, color: "var(--muted)" }}>
-              {cloudCount} in your account
-            </span>
-            <button
-              className="btn"
-              style={{ marginLeft: "auto" }}
-              onClick={() => setCreatingCloud(true)}
-            >
+        <div className="panel team-panel">
+          <div className="panel-head">
+            <strong>Team devices</strong>
+            <span className="muted">{cloudCount} in your account</span>
+            <button className="btn panel-head-action" onClick={() => setCreatingCloud(true)}>
               + Add team device
             </button>
           </div>
 
-          {cloudCount === 0 && (
-            <div style={{ padding: "12px", fontSize: 12, color: "var(--muted)" }}>
+          {cloudError && (
+            <div className="error panel-note">
+              Couldn't load your team devices: {cloudError}
+            </div>
+          )}
+
+          {!cloudError && cloudCount === 0 && (
+            <div className="panel-note">
               No team devices yet. A device you add here is visible to people you share it
               with; nothing is shared until you grant access.
             </div>
@@ -301,12 +273,10 @@ export default function Devices({
             const owner = d.role === "owner";
             return (
               <div className="device-row" key={d.id}>
-                <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+                <div className="row-main">
                   <span className="dot unknown" />
-                  <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {d.name}
-                  </span>
-                  <span className={`badge ${owner ? "online" : "unknown"}`}>
+                  <span className="ellipsis">{d.name}</span>
+                  <span className="badge">
                     {owner ? "owner" : d.role === "control" ? "control" : "view only"}
                   </span>
                 </div>
@@ -314,10 +284,10 @@ export default function Devices({
                   {d.host}:{d.port}
                   {!owner ? ` · ${d.ownerEmail}` : ""}
                 </span>
-                <div style={{ display: "flex", gap: 6 }}>
+                <div className="row-actions">
                   <button
                     className="btn btn-primary"
-                    onClick={() => connect(asLocal(d), d.role === "view")}
+                    onClick={() => connect(asLocal(d), isViewOnlyRole(d.role))}
                   >
                     Connect
                   </button>
@@ -331,7 +301,7 @@ export default function Devices({
                       </button>
                       <button
                         className="btn btn-ghost btn-danger"
-                        onClick={() => setDeleting(d)}
+                        onClick={() => setRemoving({ kind: "cloud", device: d })}
                       >
                         Remove
                       </button>
@@ -379,7 +349,7 @@ export default function Devices({
                 <button className="btn btn-ghost" onClick={() => setEditing(d)}>
                   Edit
                 </button>
-                <button className="btn btn-ghost btn-danger" onClick={() => remove(d.id)}>
+                <button className="btn btn-ghost btn-danger" onClick={() => setRemoving({ kind: "local", device: d })}>
                   Remove
                 </button>
               </div>
@@ -412,7 +382,7 @@ export default function Devices({
                 <button className="btn btn-ghost" onClick={() => setEditing(d)}>
                   Edit
                 </button>
-                <button className="btn btn-ghost btn-danger" onClick={() => remove(d.id)}>
+                <button className="btn btn-ghost btn-danger" onClick={() => setRemoving({ kind: "local", device: d })}>
                   Remove
                 </button>
               </div>
@@ -468,20 +438,28 @@ export default function Devices({
         />
       )}
 
-      {deleting && (
-        <div className="overlay" onClick={() => setDeleting(null)}>
+      {removing && (
+        <div className="overlay" onClick={() => setRemoving(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Remove {deleting.name}?</h3>
-            <p style={{ fontSize: 13, color: "var(--muted)" }}>
-              It disappears from the team registry for everyone. Local device entries are
-              not affected.
+            <h3>Remove {removing.device.name}?</h3>
+            <p className="muted">
+              {removing.kind === "cloud"
+                ? "It disappears from the team registry for everyone. Local device entries are not affected."
+                : "It is removed from this device list. Cloud devices you own are not affected."}
             </p>
             <div className="modal-foot">
-              <button className="btn" onClick={() => setDeleting(null)}>
+              <button className="btn" onClick={() => setRemoving(null)}>
                 Cancel
               </button>
-              <button className="btn btn-danger" onClick={() => removeCloud(deleting)}>
-                Remove device
+              <button
+                className="btn btn-danger"
+                onClick={() =>
+                  removing.kind === "cloud"
+                    ? removeCloud(removing.device)
+                    : remove(removing.device.id)
+                }
+              >
+                Remove
               </button>
             </div>
           </div>
@@ -489,6 +467,68 @@ export default function Devices({
       )}
     </>
   );
+}
+
+/**
+ * The name / host / port fields both device dialogs use.
+ *
+ * The port stays text while it is being typed: coercing it to a number here
+ * would rewrite what the user entered (an empty box would become 5900) and
+ * hide invalid values from the server, which is the only authority on what a
+ * valid port is.
+ */
+function NameHostPortFields({
+  name,
+  host,
+  port,
+  onChange,
+}: {
+  name: string;
+  host: string;
+  port: string;
+  onChange: (next: { name: string; host: string; port: string }) => void;
+}) {
+  return (
+    <>
+      <div className="field">
+        <label>Display name</label>
+        <input
+          className="input"
+          autoFocus
+          value={name}
+          placeholder="Office Mac mini"
+          onChange={(e) => onChange({ name: e.target.value, host, port })}
+        />
+      </div>
+
+      <div className="row">
+        <div className="field">
+          <label>Host or IP</label>
+          <input
+            className="input"
+            value={host}
+            placeholder="192.168.1.20"
+            onChange={(e) => onChange({ name, host: e.target.value, port })}
+          />
+        </div>
+        <div className="field">
+          <label>Port</label>
+          <input
+            className="input"
+            type="number"
+            value={port}
+            onChange={(e) => onChange({ name, host, port: e.target.value })}
+          />
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Whether a typed port is a number the server will accept. */
+function portValid(port: string): boolean {
+  const n = Number(port);
+  return port.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
 function DeviceDialog({
@@ -500,55 +540,34 @@ function DeviceDialog({
   onCancel: () => void;
   onSave: (d: Device) => void;
 }) {
-  const [draft, setDraft] = useState<Device>(device);
+  const [draft, setDraft] = useState({
+    name: device.name,
+    host: device.host,
+    port: String(device.port),
+    group: device.group ?? "",
+  });
   const isNew = !device.name;
+  const valid = draft.name.trim() !== "" && draft.host.trim() !== "" && portValid(draft.port);
 
   return (
     <div className="overlay" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>{isNew ? "Add device" : "Edit device"}</h3>
 
-        <div className="field">
-          <label>Display name</label>
-          <input
-            className="input"
-            autoFocus
-            value={draft.name}
-            placeholder="Office Mac mini"
-            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          />
-        </div>
-
-        <div className="row">
-          <div className="field">
-            <label>Host or IP</label>
-            <input
-              className="input"
-              value={draft.host}
-              placeholder="192.168.1.20"
-              onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>Port</label>
-            <input
-              className="input"
-              type="number"
-              value={draft.port}
-              onChange={(e) =>
-                setDraft({ ...draft, port: Number(e.target.value) || 5900 })
-              }
-            />
-          </div>
-        </div>
+        <NameHostPortFields
+          name={draft.name}
+          host={draft.host}
+          port={draft.port}
+          onChange={(next) => setDraft({ ...draft, ...next })}
+        />
 
         <div className="field">
           <label>Group (optional)</label>
           <input
             className="input"
-            value={draft.group ?? ""}
+            value={draft.group}
             placeholder="Lab"
-            onChange={(e) => setDraft({ ...draft, group: e.target.value || null })}
+            onChange={(e) => setDraft({ ...draft, group: e.target.value })}
           />
         </div>
 
@@ -558,8 +577,16 @@ function DeviceDialog({
           </button>
           <button
             className="btn btn-primary"
-            onClick={() => onSave(draft)}
-            disabled={!draft.name.trim() || !draft.host.trim()}
+            disabled={!valid}
+            onClick={() =>
+              onSave({
+                ...device,
+                name: draft.name.trim(),
+                host: draft.host.trim(),
+                port: Number(draft.port),
+                group: draft.group.trim() || null,
+              })
+            }
           >
             {isNew ? "Add device" : "Save changes"}
           </button>
@@ -582,50 +609,24 @@ function CloudDeviceDialog({
     id: device?.id ?? "",
     name: device?.name ?? "",
     host: device?.host ?? "",
-    port: device?.port ?? 5900,
+    port: String(device?.port ?? 5900),
   });
+  const valid = draft.name.trim() !== "" && draft.host.trim() !== "" && portValid(draft.port);
 
   return (
     <div className="overlay" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>{device ? "Edit team device" : "Add team device"}</h3>
-        <p style={{ marginTop: 0, fontSize: 12, color: "var(--muted)" }}>
+        <p className="modal-note">
           Only people you share it with can see this device. Sharing requires a common team.
         </p>
 
-        <div className="field">
-          <label>Display name</label>
-          <input
-            className="input"
-            autoFocus
-            value={draft.name}
-            placeholder="Studio Mac"
-            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          />
-        </div>
-
-        <div className="row">
-          <div className="field">
-            <label>Host or IP</label>
-            <input
-              className="input"
-              value={draft.host}
-              placeholder="192.168.1.20"
-              onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>Port</label>
-            <input
-              className="input"
-              type="number"
-              value={draft.port}
-              onChange={(e) =>
-                setDraft({ ...draft, port: Number(e.target.value) || 5900 })
-              }
-            />
-          </div>
-        </div>
+        <NameHostPortFields
+          name={draft.name}
+          host={draft.host}
+          port={draft.port}
+          onChange={(next) => setDraft({ ...draft, ...next })}
+        />
 
         <div className="modal-foot">
           <button className="btn" onClick={onCancel}>
@@ -633,8 +634,15 @@ function CloudDeviceDialog({
           </button>
           <button
             className="btn btn-primary"
-            onClick={() => onSave(draft)}
-            disabled={!draft.name.trim() || !draft.host.trim()}
+            disabled={!valid}
+            onClick={() =>
+              onSave({
+                id: draft.id,
+                name: draft.name.trim(),
+                host: draft.host.trim(),
+                port: Number(draft.port),
+              })
+            }
           >
             {device ? "Save changes" : "Add device"}
           </button>
@@ -654,6 +662,9 @@ function ShareDialog({
   onChanged: () => Promise<void> | void;
 }) {
   const [shares, setShares] = useState<DeviceShare[] | null>(null);
+  const [teams, setTeams] = useState<Team[]>([]);
+  /** The team a new grant is bound to. */
+  const [teamId, setTeamId] = useState("");
   const [email, setEmail] = useState("");
   const [permission, setPermission] = useState<DevicePermission>("view");
   const [error, setError] = useState<string | null>(null);
@@ -661,21 +672,30 @@ function ShareDialog({
 
   const load = useCallback(async () => {
     try {
-      setShares(await cloud.shares(device.id));
+      setShares(await cloud.deviceShares(device.id));
     } catch (e) {
       setError(formatError(e));
+      // Leave the list empty rather than stuck on "Loading…".
+      setShares([]);
     }
   }, [device.id]);
 
   useEffect(() => {
     load();
+    cloud
+      .listTeams()
+      .then((list) => {
+        setTeams(list);
+        setTeamId((cur) => cur || list[0]?.id || "");
+      })
+      .catch((e) => setError(formatError(e)));
   }, [load]);
 
   async function grant() {
     setError(null);
     setBusy(true);
     try {
-      await cloud.shareDevice(device.id, email.trim(), permission);
+      await cloud.shareDevice(device.id, email.trim(), permission, teamId || undefined);
       setEmail("");
       await load();
       await onChanged();
@@ -712,42 +732,67 @@ function ShareDialog({
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Share {device.name}</h3>
-        <p style={{ marginTop: 0, fontSize: 12, color: "var(--muted)" }}>
-          Access ends immediately when you revoke it or when someone leaves the team.
+        <p className="modal-note">
+          A grant is bound to one team. It ends when you revoke it, and it does not come
+          back when someone leaves the team and is added again.
         </p>
 
         {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
 
-        <div className="row">
-          <div className="field" style={{ flex: 2 }}>
-            <label>Teammate email</label>
-            <input
-              className="input"
-              autoFocus
-              value={email}
-              placeholder="teammate@example.com"
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Permission</label>
-            <select
-              className="input"
-              value={permission}
-              onChange={(e) => setPermission(e.target.value as DevicePermission)}
+        {teams.length === 0 ? (
+          <p className="muted">
+            You are not in a team yet. Create one on the Account page — sharing needs a
+            team you both belong to.
+          </p>
+        ) : (
+          <>
+            <div className="row">
+              <div className="field">
+                <label>Team</label>
+                <select
+                  className="input"
+                  value={teamId}
+                  onChange={(e) => setTeamId(e.target.value)}
+                >
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Permission</label>
+                <select
+                  className="input"
+                  value={permission}
+                  onChange={(e) => setPermission(e.target.value as DevicePermission)}
+                >
+                  <option value="view">View only</option>
+                  <option value="control">Control</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="field" style={{ marginTop: 10 }}>
+              <label>Teammate email</label>
+              <input
+                className="input"
+                autoFocus
+                value={email}
+                placeholder="teammate@example.com"
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <button
+              className="btn btn-primary"
+              disabled={busy || !email.trim()}
+              onClick={grant}
             >
-              <option value="view">View only</option>
-              <option value="control">Control</option>
-            </select>
-          </div>
-        </div>
-        <button
-          className="btn btn-primary"
-          disabled={busy || !email.trim()}
-          onClick={grant}
-        >
-          {busy ? "Sharing…" : "Share"}
-        </button>
+              {busy ? "Sharing…" : "Share"}
+            </button>
+          </>
+        )}
 
         <div style={{ marginTop: 16 }}>
           <strong style={{ fontSize: 13 }}>People with access</strong>
@@ -767,16 +812,21 @@ function ShareDialog({
             >
               <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
                 {s.email}
+                {s.orgName ? ` · ${s.orgName}` : ""}
               </span>
-              <select
-                className="input"
-                style={{ width: 130 }}
-                value={s.permission}
-                onChange={(e) => change(s, e.target.value as DevicePermission)}
-              >
-                <option value="view">View only</option>
-                <option value="control">Control</option>
-              </select>
+              {s.active ? (
+                <select
+                  className="input"
+                  style={{ width: 130 }}
+                  value={s.permission}
+                  onChange={(e) => change(s, e.target.value as DevicePermission)}
+                >
+                  <option value="view">View only</option>
+                  <option value="control">Control</option>
+                </select>
+              ) : (
+                <span className="badge">no access</span>
+              )}
               <button className="btn btn-ghost btn-danger" onClick={() => revoke(s)}>
                 Revoke
               </button>
