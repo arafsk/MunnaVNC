@@ -11,11 +11,16 @@ use des::Des;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 pub const RFB_VERSION: &[u8; 12] = b"RFB 003.008\n";
+
+/// Consecutive failed VNC auths before new connections are put on hold.
+const MAX_AUTH_FAILURES: usize = 5;
+/// How long new connections are delayed once the failure threshold is hit.
+const AUTH_LOCKOUT: Duration = Duration::from_secs(30);
 
 // ---------- capture ----------
 
@@ -179,11 +184,49 @@ pub struct ServerState {
     pub clients: AtomicUsize,
     pub port: AtomicU16,
     pub last_error: Mutex<Option<String>>,
+    pub failed_auths: AtomicUsize,
+    pub locked_until: Mutex<Option<Instant>>,
 }
 
 impl ServerState {
     pub fn fail(&self, msg: impl Into<String>) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.into());
+    }
+
+    /// Record a failed VNC auth. Returns true when this failure trips the
+    /// lockout (i.e. new connections should now be held off).
+    pub fn record_auth_failure(&self) -> bool {
+        let n = self.failed_auths.fetch_add(1, Ordering::Relaxed) + 1;
+        if n >= MAX_AUTH_FAILURES {
+            let until = Instant::now() + AUTH_LOCKOUT;
+            *self.locked_until.lock().unwrap_or_else(|e| e.into_inner()) = Some(until);
+            self.failed_auths.store(0, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear the failure counter and any active lockout after a successful auth.
+    pub fn clear_auth(&self) {
+        self.failed_auths.store(0, Ordering::Relaxed);
+        *self.locked_until.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Remaining lockout time, if any. Zero when no lockout is active.
+    pub fn auth_lockout_remaining(&self) -> Duration {
+        let guard = self.locked_until.lock().unwrap_or_else(|e| e.into_inner());
+        match *guard {
+            Some(until) => {
+                let now = Instant::now();
+                if now < until {
+                    until.duration_since(now)
+                } else {
+                    Duration::ZERO
+                }
+            }
+            None => Duration::ZERO,
+        }
     }
 }
 
@@ -213,6 +256,7 @@ fn pixel_format_bytes() -> [u8; 16] {
 async fn handshake(
     stream: &mut TcpStream,
     opts: &ServerOptions,
+    state: &Arc<ServerState>,
     (w, h): (u32, u32),
 ) -> Result<Option<bool>, String> {
     stream.write_all(RFB_VERSION).await.map_err(|e| e.to_string())?;
@@ -250,6 +294,7 @@ async fn handshake(
             let response = read_exact(stream, 16).await.map_err(|e| e.to_string())?;
             let expected = auth_response(&password, &challenge);
             if response != expected {
+                state.record_auth_failure();
                 stream.write_all(&1u32.to_be_bytes()).await.ok();
                 // RFB 3.8 appends a reason string
                 let reason = b"Authentication failed";
@@ -257,6 +302,7 @@ async fn handshake(
                 stream.write_all(reason).await.ok();
                 return Err("client failed VNC authentication".into());
             }
+            state.clear_auth();
             stream
                 .write_all(&0u32.to_be_bytes())
                 .await
@@ -311,7 +357,14 @@ async fn serve_client(
         return;
     };
 
-    match handshake(&mut stream, &opts, (w, h)).await {
+    // Hold off new connections while a lockout from repeated failed auths is
+    // active, so a brute-force client can't keep the listener busy.
+    let lockout = state.auth_lockout_remaining();
+    if !lockout.is_zero() {
+        tokio::time::sleep(lockout).await;
+    }
+
+    match handshake(&mut stream, &opts, &state, (w, h)).await {
         Ok(_) => {}
         Err(e) => {
             state.fail(format!("handshake: {e}"));
@@ -441,5 +494,19 @@ mod tests {
         assert_eq!(at(0, 0), (255, 0, 0));
         assert_eq!(at(15, 0), (0, 255, 0));
         assert_eq!(at(30, 0), (0, 0, 255));
+    }
+
+    #[test]
+    fn auth_lockout_trips_then_clears() {
+        let state = ServerState::default();
+        for _ in 0..MAX_AUTH_FAILURES - 1 {
+            assert!(!state.record_auth_failure(), "lockout before threshold");
+        }
+        assert!(state.record_auth_failure(), "threshold should trip lockout");
+        assert!(!state.auth_lockout_remaining().is_zero(), "lockout should be active");
+
+        state.clear_auth();
+        assert!(state.auth_lockout_remaining().is_zero(), "success should clear lockout");
+        assert!(!state.record_auth_failure(), "counter should restart after clear");
     }
 }

@@ -28,3 +28,7 @@ src-tauri/target/
 
 # Local bundles
 bundle/
+
+# Agent tooling state (OpenCode / skills CLI)
+.agents/
+skills-lock.json
