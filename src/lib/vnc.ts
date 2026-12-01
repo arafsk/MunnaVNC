@@ -43,6 +43,12 @@ export const vnc = {
 
   fileSendPath: (id: string, path: string) =>
     invoke<string>("file_send_path", { id, path }),
+
+  recordStart: (id: string) => invoke<string>("record_start", { id }),
+
+  recordStop: (id: string) => invoke<string>("record_stop", { id }),
+
+  recordings: () => invoke<string[]>("recording_list"),
 };
 
 export function sessionIdFor(device: Device): string {

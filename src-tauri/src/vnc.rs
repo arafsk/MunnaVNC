@@ -9,6 +9,15 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use vnc::{PixelFormat, VncConnector, VncEncoding, X11Event};
 
+/// Recorder writing to a buffered file.
+type FileRecorder = crate::recording::Recorder<std::io::BufWriter<std::fs::File>>;
+
+/// An in-progress recording: the file path plus the writer.
+pub(crate) struct ActiveRecording {
+    path: String,
+    recorder: FileRecorder,
+}
+
 pub struct Session {
     pub client: vnc::VncClient,
     pub frame: Arc<Mutex<Frame>>,
@@ -17,6 +26,8 @@ pub struct Session {
     /// Our private chat/file channel (rfb_port + 1). Optional: plain VNC servers
     /// have nothing listening there.
     pub control: Arc<tokio::sync::Mutex<Option<crate::control::ControlClient>>>,
+    /// Active recording, if any. The reader task tees frames into it.
+    pub recorder: Arc<Mutex<Option<ActiveRecording>>>,
 }
 
 #[derive(Default)]
@@ -99,6 +110,7 @@ pub async fn vnc_connect(
         .await
         .ok();
     let control = Arc::new(tokio::sync::Mutex::new(control_client));
+    let recorder: Arc<Mutex<Option<ActiveRecording>>> = Arc::new(Mutex::new(None));
 
     sessions.0.lock().map_err(lock_err)?.insert(
         id.clone(),
@@ -108,6 +120,7 @@ pub async fn vnc_connect(
             alive: alive.clone(),
             server_name: server_name.clone(),
             control: control.clone(),
+            recorder: recorder.clone(),
         },
     );
 
@@ -117,9 +130,11 @@ pub async fn vnc_connect(
     let loop_id = id.clone();
     let loop_app = app.clone();
     let loop_client = client.clone();
+    let loop_recorder = recorder.clone();
 
     tauri::async_runtime::spawn(async move {
         let mut last_refresh = Instant::now();
+        let mut last_record = Instant::now() - Duration::from_secs(1);
         loop {
             if !loop_alive.load(Ordering::Relaxed) {
                 break;
@@ -140,6 +155,22 @@ pub async fn vnc_connect(
                             (f.width, f.height)
                         };
                         let _ = loop_app.emit("vnc://frame-changed", (&loop_id, w, h));
+
+                        // Recording: tee a throttled snapshot (~10 fps) to disk.
+                        if last_record.elapsed() >= Duration::from_millis(100) {
+                            last_record = Instant::now();
+                            if let Ok(mut guard) = loop_recorder.lock() {
+                                if let Some(active) = guard.as_mut() {
+                                    let f =
+                                        loop_frame.lock().unwrap_or_else(|e| e.into_inner());
+                                    // A resize mid-recording (or a write error) stops
+                                    // recording rather than producing a corrupt file.
+                                    if active.recorder.add_frame(&f.rgba).is_err() {
+                                        *guard = None;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Ok(None) => {}
@@ -318,4 +349,80 @@ pub async fn vnc_disconnect(sessions: State<'_, Sessions>, id: String) -> Result
         let _ = session.client.close().await;
     }
     Ok(())
+}
+
+/// Start recording the current session to a new file under the app data dir.
+/// Returns the path of the file being written.
+#[tauri::command]
+pub fn record_start(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    id: String,
+) -> Result<String, String> {
+    let guard = sessions.0.lock().map_err(lock_err)?;
+    let session = guard.get(&id).ok_or_else(|| format!("no session {id}"))?;
+
+    // Refuse to overwrite an in-progress recording.
+    {
+        let rec = session.recorder.lock().map_err(lock_err)?;
+        if rec.is_some() {
+            return Err("recording already in progress for this session".into());
+        }
+    }
+
+    let (w, h) = {
+        let f = session.frame.lock().map_err(lock_err)?;
+        (f.width, f.height)
+    };
+
+    let dir = crate::data_dir(&app).join("recordings");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create recordings dir: {e}"))?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("recording-{millis}.mvncrec"));
+    let file =
+        std::fs::File::create(&path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    let recorder = crate::recording::Recorder::new(std::io::BufWriter::new(file), w, h)?;
+
+    let path = path.display().to_string();
+    *session.recorder.lock().map_err(lock_err)? = Some(ActiveRecording {
+        path: path.clone(),
+        recorder,
+    });
+    Ok(path)
+}
+
+/// Stop recording and return the path of the finished file.
+#[tauri::command]
+pub fn record_stop(sessions: State<'_, Sessions>, id: String) -> Result<String, String> {
+    let guard = sessions.0.lock().map_err(lock_err)?;
+    let session = guard.get(&id).ok_or_else(|| format!("no session {id}"))?;
+    let active = session
+        .recorder
+        .lock()
+        .map_err(lock_err)?
+        .take()
+        .ok_or_else(|| "no recording in progress for this session".to_string())?;
+    active
+        .recorder
+        .finish()
+        .map_err(|e| format!("finish recording: {e}"))?;
+    Ok(active.path)
+}
+
+/// List finished recordings, newest first.
+#[tauri::command]
+pub fn recording_list(app: AppHandle) -> Result<Vec<String>, String> {
+    let dir = crate::data_dir(&app).join("recordings");
+    let mut entries = std::fs::read_dir(&dir)
+        .map_err(|e| format!("read recordings dir {}: {e}", dir.display()))?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("mvncrec"))
+        .map(|e| e.path().display().to_string())
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries.reverse();
+    Ok(entries)
 }

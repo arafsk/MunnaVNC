@@ -33,6 +33,8 @@ export default function Session({
   const [messages, setMessages] = useState<Array<{ mine: boolean; text: string; ts: number }>>([]);
   const [draft, setDraft] = useState("");
   const [chatError, setChatError] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recordError, setRecordError] = useState<string | null>(null);
 
   // --- connection ---
   useEffect(() => {
@@ -202,6 +204,22 @@ export default function Session({
     }
   };
 
+  const toggleRecording = async () => {
+    setRecordError(null);
+    try {
+      if (recording) {
+        const path = await vnc.recordStop(id);
+        setRecording(false);
+        setNote(`Recording saved: ${path}`);
+      } else {
+        await vnc.recordStart(id);
+        setRecording(true);
+      }
+    } catch (e) {
+      setRecordError(String(e));
+    }
+  };
+
   return (
     <div className="session">
       <div className="session-bar">
@@ -231,6 +249,13 @@ export default function Session({
           <button className="btn" onClick={sendFile}>
             Send file
           </button>
+          <button
+            className={`btn${recording ? " btn-danger" : ""}`}
+            onClick={toggleRecording}
+            title={recording ? "Stop recording" : "Record this session"}
+          >
+            {recording ? "Stop" : "Record"}
+          </button>
           <button className="btn" onClick={toggleFullscreen}>
             Fullscreen
           </button>
@@ -241,6 +266,7 @@ export default function Session({
       </div>
 
       {error && <div className="error" style={{ margin: 12 }}>{error}</div>}
+      {recordError && <div className="error" style={{ margin: 12 }}>{recordError}</div>}
       {note && !error && (
         <div style={{ padding: "6px 12px", color: "var(--muted)", fontSize: 12 }}>{note}</div>
       )}

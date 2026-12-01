@@ -1,4 +1,5 @@
 pub mod control;
+pub mod recording;
 pub mod rfb;
 pub mod rfb_server;
 mod server;
@@ -86,8 +87,7 @@ pub struct AppInfo {
 
 // ---------- storage ----------
 
-fn data_dir(app: &AppHandle) -> PathBuf {
-    let dir = app
+pub(crate) fn data_dir(app: &AppHandle) -> PathBuf {    let dir = app
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from("."));
@@ -268,6 +268,9 @@ pub fn run() {
             vnc::vnc_frame,
             vnc::vnc_input,
             vnc::vnc_disconnect,
+            vnc::record_start,
+            vnc::record_stop,
+            vnc::recording_list,
             vnc::chat_send,
             vnc::file_send,
             vnc::file_send_path,
