@@ -9,10 +9,13 @@ type Scaling = "fit" | "actual";
 export default function Session({
   device,
   password,
+  viewOnly = false,
   onClose,
 }: {
   device: Device;
   password?: string;
+  /** Shared as "view" in the cloud registry: never send input to the host. */
+  viewOnly?: boolean;
   onClose: () => void;
 }) {
   const id = sessionIdFor(device);
@@ -137,6 +140,7 @@ export default function Session({
   };
 
   const sendPointer = (e: React.MouseEvent, buttons: number) => {
+    if (viewOnly) return;
     const pos = toRemote(e);
     if (!pos) return;
     vnc.input(id, { kind: "pointer", x: pos.x, y: pos.y, buttons }).catch(() => {});
@@ -154,6 +158,7 @@ export default function Session({
   };
 
   const onWheel = (e: React.WheelEvent) => {
+    if (viewOnly) return;
     // RFB scroll is buttons 4 (up) / 5 (down)
     const btn = e.deltaY < 0 ? 4 : 5;
     const pos = toRemote(e as unknown as React.MouseEvent);
@@ -167,6 +172,7 @@ export default function Session({
   };
 
   const onKey = (e: React.KeyboardEvent, down: boolean) => {
+    if (viewOnly) return;
     const key = keysymFor(e.nativeEvent);
     if (key === null) return;
     e.preventDefault();
@@ -234,6 +240,7 @@ export default function Session({
           </span>
         )}
         {status?.serverName && <span className="badge">{status.serverName}</span>}
+        {viewOnly && <span className="badge unknown">view only</span>}
 
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
           <div className="segmented">

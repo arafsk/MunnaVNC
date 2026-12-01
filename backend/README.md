@@ -37,6 +37,14 @@ Environment variables (all optional):
 | POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`) |
 | PATCH | `/orgs/{id}/members/{user_id}` | Bearer | `{ role }` → change a role, or `"owner"` to transfer ownership (owner only) |
 | DELETE | `/orgs/{id}/members/{user_id}` | Bearer | remove a member; members may remove themselves |
+| POST | `/devices` | Bearer | `{ name, host, port }` → the new device, owned by the caller |
+| GET | `/devices` | Bearer | devices the caller owns plus those shared with them, each with `role` (`owner`/`view`/`control`) and `owner_email` |
+| PATCH | `/devices/{id}` | Bearer | `{ name?, host?, port? }` (owner only) |
+| DELETE | `/devices/{id}` | Bearer | delete the device and its shares (owner only) |
+| POST | `/devices/{id}/shares` | Bearer | `{ email, permission }` → 204; owner only, target must share an org |
+| GET | `/devices/{id}/shares` | Bearer | `[{ user_id, email, permission }]` (owner only) |
+| PATCH | `/devices/{id}/shares/{user_id}` | Bearer | `{ permission }` → 204 (owner only) |
+| DELETE | `/devices/{id}/shares/{user_id}` | Bearer | revoke a grant → 204 (owner only) |
 
 Auth is `Authorization: Bearer <token>`. Tokens are opaque 32-byte values; the
 server stores their SHA-256 hash, so a database leak does not leak usable
@@ -63,6 +71,13 @@ Roles are ordered `owner > admin > member`. An admin may add/remove members but
 cannot grant admin or touch an admin/owner; only the owner can rename the org,
 change roles, or delete it. The owner is never removed or demoted, and can hand
 ownership to another member (who becomes owner while the caller becomes admin).
+
+Device sharing is a per-user grant (`view` or `control`), and a grant only counts
+while the owner and the viewer **still share an org**. Access is re-checked on
+every read rather than cached, so revoking a share and removing someone from the
+team both take effect immediately — there is no cleanup job and no stale window.
+An org-wide "share with the team" can be added later as sugar that expands to
+these grants.
 
 ## Test
 

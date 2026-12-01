@@ -17,8 +17,9 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
-| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 25 backend tests** |
+| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 35 backend tests** |
 | **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, single-use token rotation, configurable server URL | ✅ **M4 slice, Account page + client probe** |
+| **Cloud device registry**: owned devices + per-user `view`/`control` shares, access tied to shared team membership, team section on the Devices page, view-only enforced in the session | ✅ **M4 slice, 10 device tests** |
 | Teams client UI, relay, E2E | ⏳ M4 |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
@@ -37,6 +38,10 @@ src-tauri/            Rust core (Tauri 2)
   src/cloud.rs        keychain token + account commands
   src/lib.rs          devices/settings/app wiring
 backend/              munnavnc-server (axum + SQLite account service)
+  src/auth.rs         register/login/refresh/logout/me
+  src/mfa.rs          TOTP enroll/confirm/login
+  src/teams.rs        orgs, members, roles
+  src/devices.rs      device registry + per-user shares
 src/                  React 19 + TS UI
   App.tsx             shell, nav, theme
   pages/              Home, Devices, Recordings, Account, Settings
@@ -95,6 +100,21 @@ new sign-in.
 **Renew session** on the Account page rotates the token: the server deletes the
 old row and inserts the replacement in one transaction, so the previous token
 stops working immediately.
+
+### Team devices
+
+Signed in, the **Devices** page gains a *Team devices* section. A device you add
+there lives in the backend, not in local JSON, and has to be shared explicitly
+with a teammate (`view` or `control`); nothing is visible to anyone until you
+grant it. Sharing requires a common org — the members list here is the same one
+the teams endpoints use.
+
+The grant is re-checked on every read instead of being cached, so **Revoke** takes
+effect on the next device list fetch, and removing someone from the team cuts
+their device access with no cleanup step. A `view` grant opens the session with
+input forwarding disabled and a *view only* badge in the session bar.
+
+Local devices are untouched by all of this and stay in `devices.json`.
 
 The OS keychain round-trip is opt-in in tests because it can prompt:
 

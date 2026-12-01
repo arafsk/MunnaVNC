@@ -48,6 +48,26 @@ export interface CloudConfig {
   baseUrl: string;
 }
 
+export type DevicePermission = "view" | "control";
+
+/** A device in the account backend's registry, owned or shared. */
+export interface CloudDevice {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  ownerId: string;
+  ownerEmail: string;
+  /** `owner`, or the permission granted to the signed-in user. */
+  role: "owner" | DevicePermission;
+}
+
+export interface DeviceShare {
+  userId: string;
+  email: string;
+  permission: DevicePermission;
+}
+
 export interface SessionOutcome {
   user: CloudUser;
   /** Set when the session is live but could not be saved to the keychain. */

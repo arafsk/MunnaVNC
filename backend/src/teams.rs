@@ -84,6 +84,24 @@ fn assignable_role(role: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Whether two users belong to at least one org together. Device shares are
+/// only valid while this holds, so removing someone from a team revokes device
+/// access immediately.
+pub(crate) async fn shares_org(pool: &SqlitePool, a: &str, b: &str) -> Result<bool, ApiError> {
+    let row = sqlx::query(
+        "SELECT 1 FROM org_members x
+         JOIN org_members y ON x.org_id = y.org_id
+         WHERE x.user_id = ? AND y.user_id = ?
+         LIMIT 1",
+    )
+    .bind(a)
+    .bind(b)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    Ok(row.is_some())
+}
+
 async fn org_exists(pool: &SqlitePool, org_id: &str) -> Result<bool, ApiError> {
     let row = sqlx::query("SELECT 1 FROM orgs WHERE id = ?")
         .bind(org_id)

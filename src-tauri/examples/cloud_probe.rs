@@ -20,6 +20,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let me = client.me(&token).await?;
             println!("ME {}", me.map(|u| u.email).unwrap_or_default());
 
+            let device = client
+                .create_device(&token, "Probe Mac", "127.0.0.1", 5901)
+                .await?;
+            println!("DEVICE_CREATED {} role={}", device.name, device.role);
+            println!("DEVICE_LIST {}", client.list_devices(&token).await?.len());
+
+            let updated = client
+                .update_device(&token, &device.id, "Probe Mac 2", "127.0.0.1", 5902)
+                .await?;
+            println!("DEVICE_UPDATED {} port={}", updated.name, updated.port);
+
+            client.delete_device(&token, &device.id).await?;
+            println!(
+                "DEVICE_DELETED {}",
+                if client.list_devices(&token).await?.is_empty() {
+                    "empty"
+                } else {
+                    "still-listed"
+                }
+            );
+
             let (fresh, user) = client.refresh(&token).await?;
             println!("REFRESH_OK {}", user.email);
             println!(

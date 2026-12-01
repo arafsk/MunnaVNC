@@ -6,7 +6,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::cloud_client::{Client, CloudError, LoginResult, User, normalize_base_url};
+use crate::cloud_client::{
+    Client, CloudDevice, CloudError, DeviceShare, LoginResult, User, normalize_base_url,
+};
 use crate::{data_dir, read_json, write_json};
 
 const KEYCHAIN_SERVICE: &str = "MunnaVNC";
@@ -323,6 +325,139 @@ pub async fn auth_logout(
         let _ = client.logout(&token).await;
     }
     state.tokens.clear(&url)
+}
+
+// ---------- cloud devices ----------
+
+/// The signed-in client plus the token, or a plain "sign in" error.
+fn signed_in(app: &AppHandle, state: &CloudState) -> Result<(String, Client, String), String> {
+    let (url, client) = target(app)?;
+    let Some(token) = state.tokens.get(&url)? else {
+        return Err("sign in to manage cloud devices".into());
+    };
+    Ok((url, client, token))
+}
+
+/// A 401 means the token is dead: drop it so the UI stops pretending otherwise.
+fn device_error(url: &str, state: &CloudState, error: CloudError) -> String {
+    if matches!(error, CloudError::Unauthorized) {
+        let _ = state.tokens.clear(url);
+        return "session expired — sign in again".into();
+    }
+    error.to_string()
+}
+
+#[tauri::command]
+pub async fn cloud_devices(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<Vec<CloudDevice>, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .list_devices(&token)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_create(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    name: String,
+    host: String,
+    port: u16,
+) -> Result<CloudDevice, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .create_device(&token, &name, &host, port)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_update(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    name: String,
+    host: String,
+    port: u16,
+) -> Result<CloudDevice, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .update_device(&token, &id, &name, &host, port)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_delete(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .delete_device(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_share(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    email: String,
+    permission: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .share_device(&token, &id, &email, &permission)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_shares(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<Vec<DeviceShare>, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .list_shares(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_update_share(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    user_id: String,
+    permission: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .update_share(&token, &id, &user_id, &permission)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_revoke_share(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    user_id: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .revoke_share(&token, &id, &user_id)
+        .await
+        .map_err(|e| device_error(&url, &state, e))
 }
 
 #[cfg(test)]

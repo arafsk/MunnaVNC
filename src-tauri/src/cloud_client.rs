@@ -15,6 +15,30 @@ pub struct User {
     pub email: String,
 }
 
+/// A device in the cloud registry. The backend speaks snake_case; the Tauri IPC
+/// layer serialises camelCase to match the rest of the app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct CloudDevice {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: i64,
+    pub owner_id: String,
+    pub owner_email: String,
+    /// `owner`, or the permission granted to the caller (`view` / `control`).
+    pub role: String,
+}
+
+/// One grant on a device, as listed to its owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct DeviceShare {
+    pub user_id: String,
+    pub email: String,
+    pub permission: String,
+}
+
 /// Result of the password step of login.
 #[derive(Clone, Debug)]
 pub enum LoginResult {
@@ -226,6 +250,153 @@ impl Client {
             Err(Self::error_for(resp).await)
         }
     }
+
+    // ---------- devices ----------
+
+    /// Devices the user owns plus the ones shared with them, each tagged with the
+    /// caller's `role` (`owner` / `view` / `control`).
+    pub async fn list_devices(&self, token: &str) -> Result<Vec<CloudDevice>, CloudError> {
+        let resp = self
+            .http
+            .get(self.url("/devices"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "device list").await
+    }
+
+    pub async fn create_device(
+        &self,
+        token: &str,
+        name: &str,
+        host: &str,
+        port: u16,
+    ) -> Result<CloudDevice, CloudError> {
+        let resp = self
+            .http
+            .post(self.url("/devices"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": name, "host": host, "port": port }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "device").await
+    }
+
+    pub async fn update_device(
+        &self,
+        token: &str,
+        id: &str,
+        name: &str,
+        host: &str,
+        port: u16,
+    ) -> Result<CloudDevice, CloudError> {
+        let resp = self
+            .http
+            .patch(self.url(&format!("/devices/{id}")))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": name, "host": host, "port": port }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "device").await
+    }
+
+    pub async fn delete_device(&self, token: &str, id: &str) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/devices/{id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    /// Grant (or change) `email`'s permission on a device.
+    pub async fn share_device(
+        &self,
+        token: &str,
+        id: &str,
+        email: &str,
+        permission: &str,
+    ) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .post(self.url(&format!("/devices/{id}/shares")))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "email": email, "permission": permission }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    pub async fn list_shares(&self, token: &str, id: &str) -> Result<Vec<DeviceShare>, CloudError> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/devices/{id}/shares")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "share list").await
+    }
+
+    pub async fn update_share(
+        &self,
+        token: &str,
+        id: &str,
+        user_id: &str,
+        permission: &str,
+    ) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .patch(self.url(&format!("/devices/{id}/shares/{user_id}")))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "permission": permission }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    pub async fn revoke_share(
+        &self,
+        token: &str,
+        id: &str,
+        user_id: &str,
+    ) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/devices/{id}/shares/{user_id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    async fn parse_json<T: serde::de::DeserializeOwned>(
+        resp: reqwest::Response,
+        what: &str,
+    ) -> Result<T, CloudError> {
+        if !resp.status().is_success() {
+            return Err(Self::error_for(resp).await);
+        }
+        resp.json()
+            .await
+            .map_err(|e| CloudError::Rejected(format!("bad {what} response: {e}")))
+    }
+
+    async fn expect_empty(resp: reqwest::Response) -> Result<(), CloudError> {
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(Self::error_for(resp).await)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -267,5 +438,29 @@ mod tests {
         assert!(body.mfa_required.unwrap_or(false));
         assert_eq!(body.mfa_token.as_deref(), Some("m"));
         assert!(body.token.is_none());
+    }
+
+    #[test]
+    fn device_list_reads_snake_case_and_serialises_camel_case() {
+        let raw = r#"[
+            {"id":"d1","name":"Studio Mac","host":"10.0.0.5","port":5900,
+             "owner_id":"u1","owner_email":"alice@example.com","role":"view"}
+        ]"#;
+        let devices: Vec<CloudDevice> = serde_json::from_str(raw).unwrap();
+        assert_eq!(devices[0].owner_id, "u1");
+        assert_eq!(devices[0].role, "view");
+
+        // The webview side sees camelCase, like every other IPC struct.
+        let json = serde_json::to_string(&devices[0]).unwrap();
+        assert!(json.contains("\"ownerEmail\":\"alice@example.com\""));
+        assert!(json.contains("\"ownerId\":\"u1\""));
+    }
+
+    #[test]
+    fn parses_device_shares() {
+        let raw = r#"[{"user_id":"u2","email":"bob@example.com","permission":"control"}]"#;
+        let shares: Vec<DeviceShare> = serde_json::from_str(raw).unwrap();
+        assert_eq!(shares[0].user_id, "u2");
+        assert_eq!(shares[0].permission, "control");
     }
 }

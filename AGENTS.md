@@ -11,7 +11,8 @@ Cross-platform remote desktop (VNC client + server) on Tauri 2 + React 19 + Type
 - `src-tauri/src/server.rs` — Tauri commands `server_start` / `server_stop` / `server_status` / `chat_history` / `server_downloads`.
 - `src-tauri/src/lib.rs` — device/settings commands, JSON persistence, app state wiring.
 - `src-tauri/src/cloud_client.rs` — Tauri-free account HTTP client (login, MFA step, `/me`, logout); unit-tested.
-- `src-tauri/src/cloud.rs` — keychain-backed token + account commands (`auth_login`, `auth_me`, …); backend URL in `cloud.json`.
+- `src-tauri/src/cloud.rs` — keychain-backed token + account commands (`auth_login`, `auth_me`, `cloud_devices`, …); backend URL in `cloud.json`.
+- `backend/src/devices.rs` — cloud device registry: owned devices + per-user `view`/`control` shares. A share only counts while owner and viewer still share an org, checked on every read (no cache, no cleanup job), so revoking a share and removing a member are both immediate. `GET /devices/{id}/shares` is owner-only.
 - `src-tauri/tests/` — `rfb_live.rs` (end-to-end viewer vs `rfb_test_server.py`), `server_loopback.rs`, `control_loopback.rs`.
 - `backend/` — `munnavnc-server`, a separate crate (own `Cargo.lock`): axum + SQLite account service for M4 (register/login, TOTP MFA, orgs/teams with roles). Run its tests from `backend/`.
 - `src/lib/{api,vnc,keysym,cloud}.ts` — typed IPC wrappers; `src/pages/*` — Home, Devices, Settings, Session, ServerPanel, Recordings, Account; `src/styles.css` — all styling.
@@ -64,6 +65,9 @@ No linter or formatter is configured for TS or Rust; do not invent one.
 - macOS host has only Command Line Tools, no full Xcode: builds work, signing/notarizing does not.
 - Linux bundles are arm64 unless built with `docker build --platform linux/amd64`.
 - `backend/` uses sqlx 0.9: `sqlx::query` only accepts **static** SQL strings (dynamic SQL is a compile error) — write a literal per statement. `db::connect` sets `create_if_missing`, so `DATABASE_URL=sqlite://<path>` creates the file on first run.
+- Backend JSON is snake_case (`owner_email`, `mfa_token`); `cloud_client` structs deserialize that and add `#[serde(rename_all(serialize = "camelCase"))]` so the webview keeps the IPC convention. Don't switch these to plain `rename_all` — it would break deserialization.
+- A `view` device share must keep `Session`'s `viewOnly` prop on: the buttons, mouse, wheel and keyboard handlers all return early. Do not gate only the UI — the permission is the server's, so the client must not be able to send input.
+- `window.confirm` is unreliable in the Tauri webview; destructive actions use an in-app modal (see cloud device removal in `Devices.tsx`).
 - Account token lives in the OS keychain (`keyring`); `cloud.json` stores only the backend URL. `MUNNAVNC_API_URL` overrides it at launch. The keychain account is the normalised backend URL, so switching servers never reuses another server's session. `cloud.rs::TokenCache` is generic over a `TokenStore` trait so the persistence/caching rules are unit-tested against an in-memory store; `keychain_round_trip` is `#[ignore]` because the real keychain can prompt (`cargo test --lib keychain_round_trip -- --ignored`). On Linux the keyring `sync-secret-service` backend is built with vendored libdbus, so CI needs no system packages. Keychain reads may prompt for unsigned dev builds — that is macOS, not a bug. A keychain failure must surface as an error, never as "signed out".
 
 ## Dev hooks (headless testing)
