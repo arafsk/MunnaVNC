@@ -118,10 +118,11 @@ the grant was made cannot revive it either.
 
 A `view` grant opens the session with input forwarding disabled (pointer,
 wheel, keyboard and file transfer) and a *view only* badge in the session bar.
-That gate lives in this client: the host's VNC server does not know about the
-grant, so anyone who knows the host and port can still connect with a different
-VNC client. Carrying the grant into the connection path is part of the relay and
-E2E work.
+Chat stays available: it is a message to the other side, not input to the
+machine. That gate lives in this client: the host's VNC server does not know
+about the grant, so anyone who knows the host and port can still connect with a
+different VNC client. Carrying the grant into the connection path is part of
+the relay and E2E work.
 
 Local devices are untouched by all of this and stay in `devices.json`.
 
