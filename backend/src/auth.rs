@@ -28,6 +28,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/register", post(register))
         .route("/login", post(login))
+        .route("/refresh", post(refresh))
         .route("/logout", post(logout))
         .route("/me", get(me))
         .merge(crate::mfa::routes())
@@ -73,6 +74,13 @@ struct LoginResp {
 #[derive(Serialize)]
 struct ErrorResp {
     error: String,
+}
+
+/// Response to `POST /refresh`: the replacement token and the user it belongs to.
+#[derive(Serialize)]
+struct TokenResp {
+    token: String,
+    user: User,
 }
 
 pub(crate) enum ApiError {
@@ -278,6 +286,45 @@ async fn me(
     headers: HeaderMap,
 ) -> Result<Json<User>, ApiError> {
     Ok(Json(authenticate(&state, &headers).await?))
+}
+
+/// Exchange a valid session token for a fresh one. The old token is deleted in
+/// the same transaction, so rotation is single-use: two concurrent callers can
+/// never both come away with a live token, and a copied token dies at the first
+/// legitimate refresh.
+async fn refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<TokenResp>, ApiError> {
+    let user = authenticate(&state, &headers).await?;
+    let old = bearer_token(&headers).ok_or(ApiError::Unauthorized)?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let deleted = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(hash_token(old))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    if deleted.rows_affected() == 0 {
+        // A concurrent refresh already spent this token.
+        return Err(ApiError::Unauthorized);
+    }
+
+    let token = generate_token();
+    let now = now_ms();
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(hash_token(&token))
+    .bind(&user.id)
+    .bind(now)
+    .bind(now + SESSION_TTL_MS)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+
+    Ok(Json(TokenResp { token, user }))
 }
 
 async fn logout(

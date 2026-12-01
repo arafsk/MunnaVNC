@@ -18,7 +18,7 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
 | **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps) | ✅ **M4 slice, 20 backend tests** |
-| **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, configurable server URL | ✅ **M4 slice, Account page + client probe** |
+| **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, single-use token rotation, configurable server URL | ✅ **M4 slice, Account page + client probe** |
 | Teams client UI, relay, E2E | ⏳ M4 |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
@@ -91,6 +91,10 @@ the webview: every authenticated call is made in Rust (`cloud_client.rs`), and
 or write, the app says so instead of pretending you are signed out — a failed
 save keeps the session for the current run and warns that a restart will need a
 new sign-in.
+
+**Renew session** on the Account page rotates the token: the server deletes the
+old row and inserts the replacement in one transaction, so the previous token
+stops working immediately.
 
 The OS keychain round-trip is opt-in in tests because it can prompt:
 

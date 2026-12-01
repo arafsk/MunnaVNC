@@ -23,6 +23,7 @@ Environment variables (all optional):
 | GET | `/health` | — | liveness probe |
 | POST | `/register` | — | `{ email, password }` → `{ id, email }` (password ≥ 8 chars) |
 | POST | `/login` | — | `{ email, password }` → `{ token, user }`, or `{ mfa_required: true, mfa_token }` if TOTP is enabled |
+| POST | `/refresh` | Bearer | rotate: → `{ token, user }`; the old token is deleted in the same transaction (single-use) |
 | POST | `/logout` | Bearer | invalidate the token |
 | GET | `/me` | Bearer | `{ id, email }` for the token's user |
 | POST | `/mfa/enroll` | Bearer | generate a TOTP secret → `{ secret, url }` (pending until confirmed) |
@@ -40,6 +41,11 @@ Environment variables (all optional):
 Auth is `Authorization: Bearer <token>`. Tokens are opaque 32-byte values; the
 server stores their SHA-256 hash, so a database leak does not leak usable
 tokens. Passwords are hashed with Argon2.
+
+Sessions last 30 days. `POST /refresh` rotates one: the old row is deleted and
+the replacement inserted in a single transaction, so two concurrent refreshes
+cannot both succeed and a token copied off the wire dies at the first legitimate
+rotation. The app exposes this as **Renew session** on the Account page.
 
 MFA is TOTP (SHA1, 6 digits, 30-second step, 1 step of skew). Once confirmed,
 `/login` returns a 5-minute `mfa_token` instead of a session token; exchange it

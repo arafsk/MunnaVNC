@@ -16,5 +16,7 @@ export const cloud = {
 
   me: () => invoke<CloudUser | null>("auth_me"),
 
+  refresh: () => invoke<LoginOutcome>("auth_refresh"),
+
   logout: () => invoke<void>("auth_logout"),
 };

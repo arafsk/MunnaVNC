@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::cloud_client::{Client, LoginResult, User, normalize_base_url};
+use crate::cloud_client::{Client, CloudError, LoginResult, User, normalize_base_url};
 use crate::{data_dir, read_json, write_json};
 
 const KEYCHAIN_SERVICE: &str = "MunnaVNC";
@@ -277,9 +277,35 @@ pub async fn auth_me(
     }
 }
 
+/// Rotate the session token: the server revokes the old one and returns a fresh
+/// one, which replaces the keychain entry.
 #[tauri::command]
-pub async fn auth_logout(
+pub async fn auth_refresh(
     app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<LoginOutcome, String> {
+    let (url, client) = target(&app)?;
+    let Some(token) = state.tokens.get(&url)? else {
+        return Err("not signed in".into());
+    };
+    match client.refresh(&token).await {
+        Ok((fresh, user)) => Ok(LoginOutcome {
+            mfa_required: false,
+            mfa_token: None,
+            user: Some(user),
+            warning: state.tokens.set(&url, &fresh).err(),
+        }),
+        Err(CloudError::Unauthorized) => {
+            // The token was already rotated or revoked elsewhere.
+            let _ = state.tokens.clear(&url);
+            Err("session expired — sign in again".into())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn auth_logout(app: AppHandle,
     state: State<'_, CloudState>,
 ) -> Result<(), String> {
     let url = normalize_base_url(&effective_base_url(&app)).map_err(|e| e.to_string())?;
