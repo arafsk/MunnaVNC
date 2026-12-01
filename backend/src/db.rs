@@ -1,10 +1,14 @@
 //! SQLite storage: connection and schema migrations.
 
-use sqlx::sqlite::SqlitePoolOptions;
-use sqlx::SqlitePool;
+use std::str::FromStr;
+
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Row, SqlitePool};
 
 pub async fn connect(url: &str) -> Result<SqlitePool, sqlx::Error> {
-    SqlitePool::connect(url).await
+    // `create_if_missing` so a fresh deployment can start with an empty path.
+    let options = SqliteConnectOptions::from_str(url)?.create_if_missing(true);
+    SqlitePool::connect_with(options).await
 }
 
 /// In-memory database for tests. A single connection is required so every
@@ -41,5 +45,79 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS totp_secrets (
+            user_id   TEXT PRIMARY KEY,
+            secret    TEXT NOT NULL,
+            enabled   INTEGER NOT NULL DEFAULT 0,
+            last_step INTEGER NOT NULL DEFAULT 0
+        )",
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS mfa_challenges (
+            token_hash TEXT PRIMARY KEY,
+            user_id    TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            attempts   INTEGER NOT NULL DEFAULT 0
+        )",
+    )
+    .execute(pool)
+    .await?;
+
+    // Bring older databases (pre-replay / pre-attempt-cap) up to date.
+    ensure_totp_last_step(pool).await?;
+    ensure_mfa_attempts(pool).await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS orgs (
+            id         TEXT PRIMARY KEY,
+            name       TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )",
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS org_members (
+            org_id     TEXT NOT NULL,
+            user_id    TEXT NOT NULL,
+            role       TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (org_id, user_id)
+        )",
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// Add `last_step` to `totp_secrets` if an older database predates it.
+async fn ensure_totp_last_step(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query("PRAGMA table_info(totp_secrets)")
+        .fetch_all(pool)
+        .await?;
+    if !rows.iter().any(|r| r.get::<String, _>("name") == "last_step") {
+        sqlx::query("ALTER TABLE totp_secrets ADD COLUMN last_step INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Add `attempts` to `mfa_challenges` if an older database predates it.
+async fn ensure_mfa_attempts(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query("PRAGMA table_info(mfa_challenges)")
+        .fetch_all(pool)
+        .await?;
+    if !rows.iter().any(|r| r.get::<String, _>("name") == "attempts") {
+        sqlx::query("ALTER TABLE mfa_challenges ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
