@@ -1,0 +1,50 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Device } from "../types";
+
+export interface VncStatus {
+  connected: boolean;
+  width: number;
+  height: number;
+  version: number;
+  serverName: string;
+}
+
+export interface InputEvent {
+  kind: "pointer" | "key" | "text";
+  x?: number;
+  y?: number;
+  buttons?: number;
+  key?: number;
+  down?: boolean;
+  text?: string;
+}
+
+export const vnc = {
+  connect: (id: string, host: string, port: number, password?: string) =>
+    invoke<VncStatus>("vnc_connect", { id, host, port, password: password ?? null }),
+
+  status: (id: string) => invoke<VncStatus>("vnc_status", { id }),
+
+  /** Raw RGBA8 bytes for the current framebuffer. */
+  frame: async (id: string): Promise<Uint8ClampedArray> => {
+    const buf = (await invoke("vnc_frame", { id })) as ArrayBuffer | number[];
+    if (buf instanceof ArrayBuffer) return new Uint8ClampedArray(buf);
+    return new Uint8ClampedArray(Uint8Array.from(buf as number[]).buffer);
+  },
+
+  input: (id: string, event: InputEvent) => invoke<void>("vnc_input", { id, event }),
+
+  disconnect: (id: string) => invoke<void>("vnc_disconnect", { id }),
+
+  /** Dev hook: diagnostics from a headless run. */
+  log: (message: string) => invoke<void>("debug_log", { message }),
+
+  chatSend: (id: string, text: string) => invoke<void>("chat_send", { id, text }),
+
+  fileSendPath: (id: string, path: string) =>
+    invoke<string>("file_send_path", { id, path }),
+};
+
+export function sessionIdFor(device: Device): string {
+  return `session-${device.id}`;
+}
