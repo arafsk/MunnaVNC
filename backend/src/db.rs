@@ -114,6 +114,10 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
 
+    // The relay channel a device is currently offering. Added after the fact,
+    // so an existing database needs the columns.
+    ensure_relay_columns(pool).await?;
+
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS device_shares (
             device_id  TEXT NOT NULL,
@@ -135,6 +139,30 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
 
+    Ok(())
+}
+
+/// Add the relay columns to `devices` if they are not there yet.
+///
+/// SQLite cannot add a column to a table with `CREATE TABLE IF NOT EXISTS`,
+/// and `sqlx::query` only takes static SQL, so the check is a literal
+/// `PRAGMA table_info` and the additions are literal statements.
+async fn ensure_relay_columns(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query("PRAGMA table_info(devices)")
+        .fetch_all(pool)
+        .await?;
+    let has = |name: &str| rows.iter().any(|row| row.get::<String, _>("name") == name);
+
+    if !has("relay_channel") {
+        sqlx::query("ALTER TABLE devices ADD COLUMN relay_channel TEXT")
+            .execute(pool)
+            .await?;
+    }
+    if !has("relay_expires_at") {
+        sqlx::query("ALTER TABLE devices ADD COLUMN relay_expires_at INTEGER")
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 

@@ -26,6 +26,8 @@ dist-ssr
 # Rust build output
 src-tauri/target/
 backend/target/
+relay/target/
+ticket/target/
 
 # Backend database files
 *.db

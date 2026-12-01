@@ -15,11 +15,17 @@ use munnavnc_server::{auth, db};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// The key the tests sign relay tickets with.
+pub const RELAY_KEY: &[u8] = b"a-shared-secret-of-at-least-32-bytes-long";
+
 /// A fresh backend with an in-memory database.
 pub async fn test_app() -> Router {
     let pool = db::connect_in_memory().await.expect("in-memory db");
     db::migrate(&pool).await.expect("migrate");
-    auth::router(auth::AppState { pool })
+    auth::router(auth::AppState {
+        pool,
+        relay_key: Some(RELAY_KEY.to_vec()),
+    })
 }
 
 /// A request, optionally authenticated with `token`.

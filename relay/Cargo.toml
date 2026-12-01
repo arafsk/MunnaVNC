@@ -1,0 +1,23 @@
+[package]
+name = "munnavnc-relay"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+futures-util = "0.3.34"
+munnavnc-ticket = { version = "0.1.0", path = "../ticket" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["full"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+http-body-util = "0.1.5"
+munnavnc-server = { path = "../backend" }
+reqwest = { version = "0.13.5", features = ["json"] }
+serde_json = "1.0.154"
+tokio-tungstenite = "0.30.0"
+tower = { version = "0.5.3", features = ["util"] }

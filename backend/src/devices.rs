@@ -36,6 +36,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/devices/{id}/shares/{user_id}",
             patch(update_share).delete(revoke_share),
         )
+        .route("/devices/{id}/relay", post(relay_offer))
+        .route("/devices/{id}/relay/ticket", post(relay_ticket))
 }
 
 // ---------- types ----------
@@ -519,4 +521,134 @@ async fn revoke_share(
         return Err(ApiError::NotFound);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- relay pairing ----------
+
+/// How long a pairing ticket is good for.
+const TICKET_TTL_SECONDS: i64 = 600;
+
+/// The answer to a pairing request.
+#[derive(Serialize)]
+struct RelayTicket {
+    /// The channel both sides of the session meet on.
+    channel: String,
+    /// The signed ticket that opens one half of the channel.
+    ticket: String,
+    /// Which half this ticket opens.
+    side: String,
+    /// Unix seconds after which the ticket is dead.
+    expires_at: i64,
+}
+
+/// The key the relay signs with, or a clear reason there is none.
+fn relay_key(state: &AppState) -> Result<&[u8], ApiError> {
+    state.relay_key.as_deref().ok_or_else(|| {
+        ApiError::BadRequest(
+            "this server has no relay key: set RELAY_TICKET_KEY to the same value the relay uses"
+                .into(),
+        )
+    })
+}
+
+/// Offer a relay session for a device (the owner, or the running server).
+///
+/// The channel is rotated every time: a channel is used by one session only,
+/// so a ticket that leaks cannot be replayed into a second session, and a
+/// session that ended cannot be joined late.
+async fn relay_offer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<RelayTicket>, ApiError> {
+    let owner = auth::authenticate(&state, &headers).await?;
+    require_owner(&state.pool, &id, &owner.id).await?;
+    let key = relay_key(&state)?;
+
+    let channel = auth::generate_token();
+    let now = auth::now_ms();
+    let expires_at = now / 1000 + TICKET_TTL_SECONDS;
+
+    sqlx::query("UPDATE devices SET relay_channel = ?, relay_expires_at = ? WHERE id = ?")
+        .bind(&channel)
+        .bind(expires_at)
+        .bind(&id)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+
+    let payload = munnavnc_ticket::TicketPayload {
+        channel: channel.clone(),
+        side: munnavnc_ticket::Side::Device,
+        device: id.clone(),
+        exp: expires_at,
+    };
+
+    Ok(Json(RelayTicket {
+        channel,
+        ticket: munnavnc_ticket::sign(&payload, key),
+        side: "device".into(),
+        expires_at,
+    }))
+}
+
+/// Ask for the viewer half of a device's relay session.
+///
+/// Only somebody with a live grant gets one: the grant is the permission, so
+/// the check belongs here rather than at the relay.
+async fn relay_ticket(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<RelayTicket>, ApiError> {
+    let user = auth::authenticate(&state, &headers).await?;
+    let key = relay_key(&state)?;
+
+    // The caller must have a grant that is live right now.
+    let row = sqlx::query(
+        "SELECT s.org_id, s.permission, d.relay_channel, d.relay_expires_at
+         FROM device_shares s JOIN devices d ON d.id = s.device_id
+         JOIN org_members viewer ON viewer.org_id = s.org_id AND viewer.user_id = ?
+         JOIN org_members owner ON owner.org_id = s.org_id AND owner.user_id = d.owner_id
+         WHERE s.device_id = ? AND s.user_id = ?",
+    )
+    .bind(&user.id)
+    .bind(&id)
+    .bind(&user.id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+
+    let Some(row) = row else {
+        return Err(ApiError::Forbidden);
+    };
+
+    let channel: Option<String> = row.get("relay_channel");
+    let expires_at: Option<i64> = row.get("relay_expires_at");
+    let now = auth::now_ms() / 1000;
+
+    let (Some(channel), Some(expires_at)) = (channel, expires_at) else {
+        return Err(ApiError::Conflict(
+            "this device is not offering a relay session yet".into(),
+        ));
+    };
+    if expires_at <= now {
+        return Err(ApiError::Conflict(
+            "this device's relay session has expired".into(),
+        ));
+    }
+
+    let payload = munnavnc_ticket::TicketPayload {
+        channel: channel.clone(),
+        side: munnavnc_ticket::Side::Viewer,
+        device: id.clone(),
+        exp: expires_at,
+    };
+
+    Ok(Json(RelayTicket {
+        channel,
+        ticket: munnavnc_ticket::sign(&payload, key),
+        side: "viewer".into(),
+        expires_at,
+    }))
 }

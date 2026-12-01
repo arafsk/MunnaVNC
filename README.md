@@ -19,8 +19,9 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
 | **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 48 backend tests** |
 | **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, single-use token rotation, configurable server URL | ✅ **M4 slice, Account page + client probe** |
-| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session. *The server registering itself is deferred to the relay* | ✅ **M4 slice, 22 device tests** |
-| Relay, E2E | ⏳ M4 |
+| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session. *The server registering itself is deferred to the relay* | ✅ **M4 slice, 27 device tests** |
+| **Relay**: a public service that pairs two byte streams, pairing tickets signed by the account backend, RFB tunnelled over WebSocket | 🟡 **M4 slice in progress — the service and the tickets are done; the client transport is not** |
+| E2E | ⏳ M4 |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
 by host and port, not by stored device id alone.
@@ -42,6 +43,11 @@ backend/              munnavnc-server (axum + SQLite account service)
   src/mfa.rs          TOTP enroll/confirm/login
   src/teams.rs        orgs, members, roles
   src/devices.rs      device registry + per-user grants (bound to a team)
+relay/                munnavnc-relay (public byte-pairing service)
+  src/ticket.rs       (in ticket/) the pairing ticket format both services share
+  src/channel.rs      channel registry + byte splicing
+  src/server.rs       the WebSocket endpoint
+ticket/               munnavnc-ticket (the signed pairing ticket format)
 src/                  React 19 + TS UI
   App.tsx             shell, nav, theme
   pages/              Home, Devices, Recordings, Account, Settings
@@ -125,6 +131,24 @@ different VNC client. Carrying the grant into the connection path is part of
 the relay and E2E work.
 
 Local devices are untouched by all of this and stay in `devices.json`.
+
+### Relay
+
+`relay/` is a separate service that pairs two byte streams: both ends dial
+out, so neither the viewer nor the machine being shared needs an open port.
+The relay does not speak RFB, does not know who is on either end and keeps
+nothing about a session — it only forwards opaque bytes, which is what lets
+the E2E phase encrypt a channel end to end.
+
+Who may reach which device is decided by the account backend, not the relay.
+The backend mints **pairing tickets**: the device side asks for one half,
+somebody with a live grant asks for the other, and both halves carry the same
+channel id. The relay verifies the ticket's signature with the key it shares
+with the backend (`RELAY_TICKET_KEY`) and pairs the two halves.
+
+The client half of this is not done yet: the service, the tickets and the
+end-to-end test are in, the Tauri transport that tunnels RFB over the relay
+is not.
 
 The OS keychain round-trip is opt-in in tests because it can prompt:
 

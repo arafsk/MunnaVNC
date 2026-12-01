@@ -42,6 +42,8 @@ Environment variables (all optional):
 | PATCH | `/devices/{id}` | Bearer | `{ name?, host?, port? }` (owner only) |
 | DELETE | `/devices/{id}` | Bearer | delete the device and its grants (owner only) |
 | POST | `/devices/{id}/shares` | Bearer | `{ email, permission, org_id? }` → 204; owner only, target must be in the org the grant is bound to (`org_id` defaults to the oldest org both of them share) |
+| POST | `/devices/{id}/relay` | Bearer | the device half of a relay session: `{ channel, ticket, side, expiresAt }` (owner only; rotates the channel) |
+| POST | `/devices/{id}/relay/ticket` | Bearer | the viewer half of the device's current relay session (a live grant is required) |
 | GET | `/devices/{id}/shares` | Bearer | `[{ user_id, email, permission, org_id, org_name, active }]` (owner only) |
 | PATCH | `/devices/{id}/shares/{user_id}` | Bearer | `{ permission }` → 204 (owner only) |
 | DELETE | `/devices/{id}/shares/{user_id}` | Bearer | revoke a grant → 204 (owner only) |
@@ -86,6 +88,23 @@ a member to it needs no consent from the member.
 
 An org-wide "share with the team" can be added later as sugar that expands to
 these grants.
+
+### Relay pairing
+
+The backend mints the pairing tickets the relay checks; it never proxies
+traffic. `POST /devices/{id}/relay` (owner) rotates the device's channel and
+returns the **device** half; `POST /devices/{id}/relay/ticket` returns the
+**viewer** half, and only to somebody with a grant that is live right now —
+that check is where the permission belongs, because the relay has no idea who
+is connecting.
+
+Both halves carry the same channel id, and the channel is rotated every time
+the device offers a session, so one channel is good for one session.
+
+`RELAY_TICKET_KEY` must be set to the same value the relay uses. Without it
+the backend refuses to mint tickets and says so rather than minting tickets
+nobody can verify. The ticket format lives in the `ticket/` crate, because it
+is a contract between two services.
 
 One residual leak: an org admin can still tell a registered address from an
 unregistered one when adding a member, because adding a known address succeeds

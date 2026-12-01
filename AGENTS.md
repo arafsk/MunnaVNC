@@ -12,7 +12,9 @@ Cross-platform remote desktop (VNC client + server) on Tauri 2 + React 19 + Type
 - `src-tauri/src/lib.rs` — device/settings commands, JSON persistence, app state wiring.
 - `src-tauri/src/cloud_client.rs` — Tauri-free account HTTP client (login, MFA step, `/me`, logout, devices, teams); unit-tested.
 - `src-tauri/src/cloud.rs` — keychain-backed token + account commands (`auth_login`, `auth_me`, `cloud_devices`, `cloud_teams`, …); backend URL in `cloud.json`.
-- `backend/src/devices.rs` — cloud device registry: owned devices + per-user `view`/`control` grants. Every grant is bound to the team it was made through, and validity is re-checked against that team on every read (no cache, no cleanup job). Leaving a team deletes the grants made through it, so a revoke is durable: re-adding the member — or creating a new team — cannot revive it. `GET /devices/{id}/shares` is owner-only.
+- `backend/src/devices.rs` — cloud device registry: owned devices + per-user `view`/`control` grants. Every grant is bound to the team it was made through, and validity is re-checked against that team on every read (no cache, no cleanup job). Leaving a team deletes the grants made through it, so a revoke is durable: re-adding the member — or creating a new team — cannot revive it. `GET /devices/{id}/shares` is owner-only. Also mints the relay pairing tickets.
+- `relay/` — `munnavnc-relay`, a separate crate (own `Cargo.lock`): the public service that pairs two byte streams over WebSocket. It knows nothing about RFB, accounts or permissions; it verifies a signed pairing ticket and copies bytes.
+- `ticket/` — `munnavnc-ticket`, a separate crate (own `Cargo.lock`): the pairing ticket format the account backend signs and the relay verifies. It is a contract between two services, so it lives in one crate both depend on by path.
 - `src-tauri/tests/` — `rfb_live.rs` (end-to-end viewer vs `rfb_test_server.py`), `server_loopback.rs`, `control_loopback.rs`.
 - `backend/` — `munnavnc-server`, a separate crate (own `Cargo.lock`): axum + SQLite account service for M4 (register/login, TOTP MFA, orgs/teams with roles). Run its tests from `backend/`.
 - `src/lib/{api,vnc,keysym,cloud}.ts` — typed IPC wrappers; `src/pages/*` — Home, Devices, Settings, Session, ServerPanel, Recordings, Account; `src/styles.css` — all styling.
@@ -28,6 +30,8 @@ Cross-platform remote desktop (VNC client + server) on Tauri 2 + React 19 + Type
 | Frontend build | `npm run build` (`tsc && vite build`) |
 | All tests | `cd src-tauri && cargo test` |
 | Backend tests | `cd backend && cargo test` |
+| Relay tests | `cd relay && cargo test` |
+| Ticket tests | `cd ticket && cargo test` |
 | Unit tests only | `cd src-tauri && cargo test --lib` |
 | Viewer live test | `cd src-tauri && cargo test --test rfb_live` |
 | Server loopback tests | `cd src-tauri && cargo test --test server_loopback` |
@@ -65,6 +69,9 @@ No linter or formatter is configured for TS or Rust; do not invent one.
 - macOS host has only Command Line Tools, no full Xcode: builds work, signing/notarizing does not.
 - Linux bundles are arm64 unless built with `docker build --platform linux/amd64`.
 - `backend/` uses sqlx 0.9: `sqlx::query` only accepts **static** SQL strings (dynamic SQL is a compile error) — write a literal per statement. `db::connect` sets `create_if_missing`, so `DATABASE_URL=sqlite://<path>` creates the file on first run.
+- `relay/` and `ticket/` are separate crates with their own `Cargo.lock`, like `backend/`. `ticket/` is a path dependency of both `backend/` and `relay/`: the pairing ticket format is a contract between two services, so there is exactly one copy of it.
+- `RELAY_TICKET_KEY` must be the same value in the account backend and the relay — it is the HMAC key the pairing tickets are signed with. Without it the backend refuses to mint tickets and says so; it never mints tickets nobody can verify.
+- The relay is deliberately ignorant: no RFB, no accounts, no permissions. It verifies a signed ticket and copies bytes. Anything that needs to know *who* is connecting belongs in the account backend.
 - Backend JSON is snake_case (`owner_email`, `mfa_token`); `cloud_client` structs deserialize that and add `#[serde(rename_all(serialize = "camelCase"))]` so the webview keeps the IPC convention. Don't switch these to plain `rename_all` — it would break deserialization.
 - A `view` device grant must keep `Session`'s `viewOnly` prop on: the pointer, wheel, keyboard **and file-send** handlers all return early, and the button is hidden. Chat stays open on purpose — a message is not input to the machine. A view grant is a client-side gate only — the host's VNC server does not know about it, so anyone with host:port can still connect with another client. Do not describe it as a permission the server enforces; carrying the grant into the connection path is relay/E2E work.
 - `viewOnly` is derived as `role !== "control" && role !== "owner"` (`isViewOnlyRole` in `src/types.ts`), never `role === "view"`: an unknown role must fail closed.

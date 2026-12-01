@@ -15,7 +15,10 @@ async fn test_app_and_pool() -> (Router, sqlx::SqlitePool) {
     let pool = db::connect_in_memory().await.expect("in-memory db");
     db::migrate(&pool).await.expect("migrate");
     (
-        auth::router(auth::AppState { pool: pool.clone() }),
+        auth::router(auth::AppState {
+            pool: pool.clone(),
+            relay_key: Some(RELAY_KEY.to_vec()),
+        }),
         pool,
     )
 }

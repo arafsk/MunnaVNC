@@ -21,6 +21,11 @@ use sqlx::{Row, SqlitePool};
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
+    /// The key pairing tickets are signed with, shared with the relay.
+    ///
+    /// `None` when the server was not given a key: the relay endpoints then
+    /// say so instead of minting tickets nobody can verify.
+    pub relay_key: Option<Vec<u8>>,
 }
 
 pub fn router(state: AppState) -> Router {
