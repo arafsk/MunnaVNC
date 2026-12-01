@@ -5,10 +5,12 @@ import Home from "./pages/Home";
 import Devices from "./pages/Devices";
 import SettingsPage from "./pages/Settings";
 import Session from "./pages/Session";
+import Recordings from "./pages/Recordings";
 
 const NAV = [
   { id: "home", label: "Home", ico: "◎" },
   { id: "devices", label: "Devices", ico: "▤" },
+  { id: "recordings", label: "Recordings", ico: "●" },
   { id: "settings", label: "Settings", ico: "⚙" },
 ] as const;
 
@@ -78,7 +80,14 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  const title = view === "home" ? "Home" : view === "devices" ? "Devices" : "Settings";
+  const title =
+    view === "home"
+      ? "Home"
+      : view === "devices"
+        ? "Devices"
+        : view === "recordings"
+          ? "Recordings"
+          : "Settings";
 
   return (
     <div className={collapsed ? "app collapsed" : "app"}>
@@ -152,6 +161,7 @@ export default function App() {
               {view === "devices" && (
                 <Devices onConnect={(d, password) => setActive({ device: d, password })} />
               )}
+              {view === "recordings" && <Recordings />}
               {view === "settings" && <SettingsPage />}
             </div>
           </>

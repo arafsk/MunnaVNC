@@ -19,6 +19,13 @@ export interface InputEvent {
   text?: string;
 }
 
+export interface RecordingMeta {
+  width: number;
+  height: number;
+  frameCount: number;
+  deltasMs: number[];
+}
+
 export const vnc = {
   connect: (id: string, host: string, port: number, password?: string) =>
     invoke<VncStatus>("vnc_connect", { id, host, port, password: password ?? null }),
@@ -43,6 +50,25 @@ export const vnc = {
 
   fileSendPath: (id: string, path: string) =>
     invoke<string>("file_send_path", { id, path }),
+
+  recordStart: (id: string) => invoke<string>("record_start", { id }),
+
+  recordStop: (id: string) => invoke<string>("record_stop", { id }),
+
+  recordings: () => invoke<string[]>("recording_list"),
+
+  recordingLoad: (path: string) =>
+    invoke<RecordingMeta>("recording_load", { path }),
+
+  recordingFrame: async (path: string, index: number): Promise<Uint8ClampedArray> => {
+    const buf = (await invoke("recording_frame", { path, index })) as
+      | ArrayBuffer
+      | number[];
+    if (buf instanceof ArrayBuffer) return new Uint8ClampedArray(buf);
+    return new Uint8ClampedArray(Uint8Array.from(buf as number[]).buffer);
+  },
+
+  recordingUnload: (path: string) => invoke<void>("recording_unload", { path }),
 };
 
 export function sessionIdFor(device: Device): string {

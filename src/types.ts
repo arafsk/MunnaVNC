@@ -37,4 +37,4 @@ export interface AppInfo {
   engine: string;
 }
 
-export type View = "home" | "devices" | "settings";
+export type View = "home" | "devices" | "settings" | "recordings";
