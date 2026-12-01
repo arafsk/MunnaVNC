@@ -426,3 +426,66 @@ pub fn recording_list(app: AppHandle) -> Result<Vec<String>, String> {
     entries.reverse();
     Ok(entries)
 }
+
+// ---------- replay ----------
+
+/// Loaded recordings, keyed by path, ready for frame-by-frame replay.
+#[derive(Default)]
+pub struct RecordingStore(pub Mutex<HashMap<String, Arc<crate::recording::Recording>>>);
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingMeta {
+    pub width: u32,
+    pub height: u32,
+    pub frame_count: u32,
+    pub deltas_ms: Vec<u32>,
+}
+
+/// Load a recording for replay and return its metadata.
+#[tauri::command]
+pub fn recording_load(
+    store: State<'_, RecordingStore>,
+    path: String,
+) -> Result<RecordingMeta, String> {
+    let file = std::fs::File::open(&path).map_err(|e| format!("open {path}: {e}"))?;
+    let recording =
+        crate::recording::Recording::read(std::io::BufReader::new(file))?;
+    let meta = RecordingMeta {
+        width: recording.width,
+        height: recording.height,
+        frame_count: recording.frames.len() as u32,
+        deltas_ms: recording.frames.iter().map(|f| f.delta_ms).collect(),
+    };
+    store
+        .0
+        .lock()
+        .map_err(lock_err)?
+        .insert(path, Arc::new(recording));
+    Ok(meta)
+}
+
+/// Raw RGBA8 for one frame of a loaded recording (binary IPC response).
+#[tauri::command]
+pub fn recording_frame(
+    store: State<'_, RecordingStore>,
+    path: String,
+    index: u32,
+) -> Result<tauri::ipc::Response, String> {
+    let guard = store.0.lock().map_err(lock_err)?;
+    let recording = guard
+        .get(&path)
+        .ok_or_else(|| format!("recording {path} not loaded"))?;
+    let frame = recording
+        .frames
+        .get(index as usize)
+        .ok_or_else(|| format!("frame {index} out of range"))?;
+    Ok(tauri::ipc::Response::new(frame.rgba.clone()))
+}
+
+/// Drop a loaded recording from memory.
+#[tauri::command]
+pub fn recording_unload(store: State<'_, RecordingStore>, path: String) -> Result<(), String> {
+    store.0.lock().map_err(lock_err)?.remove(&path);
+    Ok(())
+}

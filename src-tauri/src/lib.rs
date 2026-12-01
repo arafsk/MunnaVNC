@@ -250,6 +250,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(vnc::Sessions::default())
+        .manage(vnc::RecordingStore::default())
         .manage(server::ServerCtl::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -271,6 +272,9 @@ pub fn run() {
             vnc::record_start,
             vnc::record_stop,
             vnc::recording_list,
+            vnc::recording_load,
+            vnc::recording_frame,
+            vnc::recording_unload,
             vnc::chat_send,
             vnc::file_send,
             vnc::file_send_path,
