@@ -34,7 +34,7 @@ Environment variables (all optional):
 | GET | `/orgs/{id}` | Bearer | org detail + member list (members only) |
 | PATCH | `/orgs/{id}` | Bearer | `{ name }` → rename the org (admin/owner) |
 | DELETE | `/orgs/{id}` | Bearer | delete the org (owner only) |
-| POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`) |
+| POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`). An address with no account here gets a plain "not on this server" answer |
 | PATCH | `/orgs/{id}/members/{user_id}` | Bearer | `{ role }` → change a role, or `"owner"` to transfer ownership (owner only) |
 | DELETE | `/orgs/{id}/members/{user_id}` | Bearer | remove a member; members may remove themselves. Grants made through this org are deleted with the membership |
 | POST | `/devices` | Bearer | `{ name, host, port }` → the new device, owned by the caller |
@@ -86,6 +86,13 @@ a member to it needs no consent from the member.
 
 An org-wide "share with the team" can be added later as sugar that expands to
 these grants.
+
+One residual leak: an org admin can still tell a registered address from an
+unregistered one when adding a member, because adding a known address succeeds
+and adding an unknown one does not. Closing that needs an invitation flow
+(an invite for an address that has no account yet), which is not implemented.
+The share endpoint has no such gap — both an unknown address and one without a
+shared team get the same answer.
 
 ## Test
 

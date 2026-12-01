@@ -101,6 +101,9 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             host       TEXT NOT NULL,
             port       INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
+            -- Maintained on every edit for auditing. The API does not expose
+            -- it yet, but a registry row without it cannot say when it last
+            -- changed.
             updated_at INTEGER NOT NULL
         )",
     )
@@ -173,9 +176,15 @@ async fn ensure_device_shares(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(&mut *tx)
     .await?;
+    // A legacy row with a permission outside the allowed set would fail the
+    // new CHECK and abort the whole migration, so it is folded down to
+    // `view`: the safest reading of a grant we cannot interpret.
     sqlx::query(
         "INSERT INTO device_shares (device_id, user_id, org_id, permission, created_at)
-         SELECT device_id, user_id, '', permission, created_at FROM device_shares_old",
+         SELECT device_id, user_id, '',
+                CASE WHEN permission IN ('view','control') THEN permission ELSE 'view' END,
+                created_at
+         FROM device_shares_old",
     )
     .execute(&mut *tx)
     .await?;

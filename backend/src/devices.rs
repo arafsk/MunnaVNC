@@ -380,7 +380,11 @@ async fn share_device(
             let owner_in = teams::is_member(&state.pool, &org_id, &owner.id).await?;
             let target_in = teams::is_member(&state.pool, &org_id, &target_id).await?;
             if !owner_in || !target_in {
-                return Err(ApiError::BadRequest(NO_SHARED_TEAM.into()));
+                // The team was named, so say what is wrong with it: the
+                // address may well share another team with the owner.
+                return Err(ApiError::BadRequest(
+                    "that address is not in the team this grant was made through".into(),
+                ));
             }
             org_id
         }

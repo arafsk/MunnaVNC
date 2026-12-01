@@ -1,97 +1,14 @@
 //! Integration tests for the cloud device registry and per-user shares.
 
-use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::StatusCode;
 use axum::Router;
-use http_body_util::BodyExt;
-use munnavnc_server::{auth, db};
+use munnavnc_server::db;
 use serde_json::{json, Value};
 use sqlx::Row;
 use tower::ServiceExt;
 
-async fn test_app() -> Router {
-    let pool = db::connect_in_memory().await.expect("in-memory db");
-    db::migrate(&pool).await.expect("migrate");
-    auth::router(auth::AppState { pool })
-}
-
-fn req(method: &str, uri: &str, token: Option<&str>, body: Option<Value>) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri);
-    if let Some(token) = token {
-        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
-    }
-    match body {
-        Some(body) => builder
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap(),
-        None => builder.body(Body::empty()).unwrap(),
-    }
-}
-
-async fn body_json(response: axum::response::Response) -> Value {
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-}
-
-/// Register `email` and return a session token.
-async fn signup(app: &Router, email: &str) -> String {
-    let _ = app
-        .clone()
-        .oneshot(req(
-            "POST",
-            "/register",
-            None,
-            Some(json!({"email": email, "password": "password123"})),
-        ))
-        .await
-        .unwrap();
-    let res = app
-        .clone()
-        .oneshot(req(
-            "POST",
-            "/login",
-            None,
-            Some(json!({"email": email, "password": "password123"})),
-        ))
-        .await
-        .unwrap();
-    body_json(res).await["token"].as_str().unwrap().to_string()
-}
-
-async fn create_org(app: &Router, token: &str, name: &str) -> String {
-    let res = app
-        .clone()
-        .oneshot(req(
-            "POST",
-            "/orgs",
-            Some(token),
-            Some(json!({"name": name})),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::CREATED);
-    body_json(res).await["id"].as_str().unwrap().to_string()
-}
-
-/// Add `email` to `org` as a plain member; returns the new member's user id.
-async fn add_member(app: &Router, token: &str, org: &str, email: &str) -> String {
-    let res = app
-        .clone()
-        .oneshot(req(
-            "POST",
-            &format!("/orgs/{org}/members"),
-            Some(token),
-            Some(json!({"email": email})),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::CREATED);
-    body_json(res).await["user_id"]
-        .as_str()
-        .unwrap()
-        .to_string()
-}
+mod common;
+use common::*;
 
 async fn create_device(app: &Router, token: &str, name: &str) -> Value {
     let res = app
@@ -246,7 +163,7 @@ async fn leaving_the_team_revokes_access() {
     share(&app, &alice, device_id, "bob@example.com", "view").await;
     assert_eq!(devices_of(&app, &bob).await.len(), 1);
 
-    // The share row still exists; membership is what grants access.
+    // The grant is deleted with the membership, so it cannot come back.
     let res = app
         .clone()
         .oneshot(req(
@@ -702,6 +619,74 @@ async fn an_old_database_is_rebuilt_and_its_grants_stay_dormant() {
     assert_eq!(row.0, "");
     assert_eq!(row.1, "u1");
     assert_eq!(row.2, "control");
+}
+
+#[tokio::test]
+async fn naming_a_team_the_target_is_not_in_says_so() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    // Bob needs an account for the membership to exist.
+    let _bob = signup(&app, "bob@example.com").await;
+    let studio = create_org(&app, &alice, "Studio").await;
+    let lab = create_org(&app, &alice, "Lab").await;
+    add_member(&app, &alice, &studio, "bob@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+
+    // Bob is in Studio, not Lab. Naming Lab must say so rather than claiming
+    // the two of them share no team at all.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/shares"),
+            Some(&alice),
+            Some(json!({"email": "bob@example.com", "permission": "view", "org_id": lab})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(res).await;
+    assert!(
+        body["error"].as_str().unwrap().contains("not in the team"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn an_old_database_with_a_broken_permission_still_migrates() {
+    let pool = db::connect_in_memory().await.expect("in-memory db");
+    sqlx::query(
+        "CREATE TABLE device_shares (
+            device_id  TEXT NOT NULL,
+            user_id    TEXT NOT NULL,
+            permission TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (device_id, user_id)
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO device_shares (device_id, user_id, permission, created_at)
+         VALUES ('d1', 'u1', 'full-access', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // A permission the new CHECK rejects must not abort the migration: the
+    // server has to be able to start on its own old database.
+    db::migrate(&pool).await.expect("migrate");
+
+    let permission: String =
+        sqlx::query("SELECT permission FROM device_shares WHERE device_id = 'd1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .get("permission");
+    assert_eq!(permission, "view");
 }
 
 #[tokio::test]

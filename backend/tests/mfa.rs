@@ -1,50 +1,12 @@
 //! Integration tests for TOTP enrollment and the two-step login.
 
-use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::StatusCode;
 use axum::Router;
-use http_body_util::BodyExt;
-use munnavnc_server::{auth, db};
-use serde_json::{json, Value};
+use serde_json::json;
 use tower::ServiceExt;
 
-async fn test_app() -> Router {
-    let pool = db::connect_in_memory().await.expect("in-memory db");
-    db::migrate(&pool).await.expect("migrate");
-    auth::router(auth::AppState { pool })
-}
-
-fn post_json(uri: &str, body: Value) -> Request<Body> {
-    Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap()
-}
-
-fn post_auth(uri: &str, token: &str, body: Value) -> Request<Body> {
-    Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .body(Body::from(body.to_string()))
-        .unwrap()
-}
-
-fn get_auth(uri: &str, token: &str) -> Request<Body> {
-    Request::builder()
-        .uri(uri)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .body(Body::empty())
-        .unwrap()
-}
-
-async fn body_json(response: axum::response::Response) -> Value {
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-}
+mod common;
+use common::*;
 
 /// Mint the current TOTP code for a base32 secret using the same parameters the
 /// server uses (SHA1, 6 digits, 30s step, 1 step skew).
@@ -105,7 +67,7 @@ async fn mfa_challenge(app: &Router) -> String {
 async fn enable_mfa(app: &Router, token: &str) -> String {
     let res = app
         .clone()
-        .oneshot(post_auth("/mfa/enroll", token, json!({})))
+        .oneshot(post_auth("/mfa/enroll", token, Some(json!({}))))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
@@ -118,7 +80,7 @@ async fn enable_mfa(app: &Router, token: &str) -> String {
         .oneshot(post_auth(
             "/mfa/confirm",
             token,
-            json!({"code": current_code(&secret)}),
+            Some(json!({"code": current_code(&secret)})),
         ))
         .await
         .unwrap();
@@ -206,7 +168,7 @@ async fn confirm_rejects_wrong_code() {
 
     let res = app
         .clone()
-        .oneshot(post_auth("/mfa/enroll", &token, json!({})))
+        .oneshot(post_auth("/mfa/enroll", &token, Some(json!({}))))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
@@ -215,7 +177,7 @@ async fn confirm_rejects_wrong_code() {
         .oneshot(post_auth(
             "/mfa/confirm",
             &token,
-            json!({"code": "000000"}),
+            Some(json!({"code": "000000"})),
         ))
         .await
         .unwrap();
@@ -243,7 +205,7 @@ async fn reenroll_refused_while_enabled() {
 
     // Re-enrolling must not be able to silently disable an active factor.
     let res = app
-        .oneshot(post_auth("/mfa/enroll", &token, json!({})))
+        .oneshot(post_auth("/mfa/enroll", &token, Some(json!({}))))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::CONFLICT);

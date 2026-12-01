@@ -143,6 +143,7 @@ export default function Devices({
     setError(null);
     try {
       setDevices(await api.deleteDevice(id));
+      setRemoving(null);
     } catch (e) {
       setError(formatError(e));
     }
@@ -668,15 +669,22 @@ function ShareDialog({
   const [email, setEmail] = useState("");
   const [permission, setPermission] = useState<DevicePermission>("view");
   const [error, setError] = useState<string | null>(null);
+  /** The access list could not be loaded: it is not an empty list. */
+  const [sharesError, setSharesError] = useState<string | null>(null);
+  /** The team list could not be loaded: it is not an empty list. */
+  const [teamsError, setTeamsError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setShares(await cloud.deviceShares(device.id));
+      setSharesError(null);
     } catch (e) {
       setError(formatError(e));
-      // Leave the list empty rather than stuck on "Loading…".
-      setShares([]);
+      // A failed load is not an empty list: say so instead of claiming that
+      // nobody else has access.
+      setSharesError(formatError(e));
+      setShares(null);
     }
   }, [device.id]);
 
@@ -686,9 +694,13 @@ function ShareDialog({
       .listTeams()
       .then((list) => {
         setTeams(list);
+        setTeamsError(null);
         setTeamId((cur) => cur || list[0]?.id || "");
       })
-      .catch((e) => setError(formatError(e)));
+      .catch((e) => {
+        setTeamsError(formatError(e));
+        setError(formatError(e));
+      });
   }, [load]);
 
   async function grant() {
@@ -739,7 +751,11 @@ function ShareDialog({
 
         {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
 
-        {teams.length === 0 ? (
+        {teamsError ? (
+          <p className="muted">
+            Couldn't load your teams: {teamsError}. Create one on the Account page.
+          </p>
+        ) : teams.length === 0 ? (
           <p className="muted">
             You are not in a team yet. Create one on the Account page — sharing needs a
             team you both belong to.
@@ -796,8 +812,13 @@ function ShareDialog({
 
         <div style={{ marginTop: 16 }}>
           <strong style={{ fontSize: 13 }}>People with access</strong>
-          {shares === null && (
+          {shares === null && !sharesError && (
             <p style={{ fontSize: 12, color: "var(--muted)" }}>Loading…</p>
+          )}
+          {sharesError && (
+            <p style={{ fontSize: 12, color: "var(--muted)" }}>
+              Couldn't load the access list: {sharesError}
+            </p>
           )}
           {shares?.length === 0 && (
             <p style={{ fontSize: 12, color: "var(--muted)" }}>

@@ -345,8 +345,13 @@ async fn add_member(
         .fetch_optional(&state.pool)
         .await
         .map_err(|_| ApiError::Internal)?;
+    // The address may not have an account here. That is a plain "not on this
+    // server" answer rather than a 404: an admin of some team should not be
+    // able to use this endpoint to find out which addresses have accounts.
     let Some(target) = target else {
-        return Err(ApiError::NotFound);
+        return Err(ApiError::BadRequest(
+            "that address is not on this server yet — they have to sign up first".into(),
+        ));
     };
     let target_id: String = target.get("id");
     let target_email: String = target.get("email");

@@ -1,13 +1,15 @@
 //! Integration tests for the account-auth endpoints.
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use axum::Router;
-use http_body_util::BodyExt;
 use munnavnc_server::{auth, db};
-use serde_json::{json, Value};
+use serde_json::json;
 use sqlx::Row;
 use tower::ServiceExt;
+
+mod common;
+use common::*;
 
 async fn test_app_and_pool() -> (Router, sqlx::SqlitePool) {
     let pool = db::connect_in_memory().await.expect("in-memory db");
@@ -16,41 +18,6 @@ async fn test_app_and_pool() -> (Router, sqlx::SqlitePool) {
         auth::router(auth::AppState { pool: pool.clone() }),
         pool,
     )
-}
-
-async fn test_app() -> Router {
-    test_app_and_pool().await.0
-}
-
-fn post_json(uri: &str, body: Value) -> Request<Body> {
-    Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap()
-}
-
-fn get_auth(uri: &str, token: &str) -> Request<Body> {
-    Request::builder()
-        .uri(uri)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .body(Body::empty())
-        .unwrap()
-}
-
-fn post_auth(uri: &str, token: &str) -> Request<Body> {
-    Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .body(Body::empty())
-        .unwrap()
-}
-
-async fn body_json(response: axum::response::Response) -> Value {
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
 #[tokio::test]
@@ -140,29 +107,14 @@ async fn duplicate_email_conflict() {
     );
 }
 
-/// Register and log in, returning a live session token.
-async fn signed_in(app: &Router, email: &str) -> String {
-    let credentials = json!({"email": email, "password": "password123"});
-    app.clone()
-        .oneshot(post_json("/register", credentials.clone()))
-        .await
-        .unwrap();
-    let res = app
-        .clone()
-        .oneshot(post_json("/login", credentials))
-        .await
-        .unwrap();
-    body_json(res).await["token"].as_str().unwrap().to_string()
-}
-
 #[tokio::test]
 async fn refresh_rotates_the_token() {
     let app = test_app().await;
-    let old = signed_in(&app, "r@r.r").await;
+    let old = signup(&app, "r@r.r").await;
 
     let res = app
         .clone()
-        .oneshot(post_auth("/refresh", &old))
+        .oneshot(post_auth("/refresh", &old, None))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
@@ -193,7 +145,7 @@ async fn refresh_rotates_the_token() {
 #[tokio::test]
 async fn refresh_keeps_the_original_expiry() {
     let (app, pool) = test_app_and_pool().await;
-    let old = signed_in(&app, "e@e.e").await;
+    let old = signup(&app, "e@e.e").await;
 
     let before = sqlx::query("SELECT created_at, expires_at FROM sessions")
         .fetch_one(&pool)
@@ -202,7 +154,7 @@ async fn refresh_keeps_the_original_expiry() {
 
     let res = app
         .clone()
-        .oneshot(post_auth("/refresh", &old))
+        .oneshot(post_auth("/refresh", &old, None))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
@@ -241,10 +193,10 @@ async fn refresh_requires_a_token() {
 #[tokio::test]
 async fn refresh_is_single_use() {
     let app = test_app().await;
-    let old = signed_in(&app, "s@s.s").await;
+    let old = signup(&app, "s@s.s").await;
     assert_eq!(
         app.clone()
-            .oneshot(post_auth("/refresh", &old))
+            .oneshot(post_auth("/refresh", &old, None))
             .await
             .unwrap()
             .status(),
@@ -252,7 +204,7 @@ async fn refresh_is_single_use() {
     );
     // A rotated token cannot be exchanged a second time.
     assert_eq!(
-        app.oneshot(post_auth("/refresh", &old))
+        app.oneshot(post_auth("/refresh", &old, None))
             .await
             .unwrap()
             .status(),

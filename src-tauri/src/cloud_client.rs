@@ -504,6 +504,18 @@ impl Client {
             .map_err(|e| CloudError::Transport(e.to_string()))?;
         Self::expect_empty(resp).await
     }
+
+    /// Delete a team. Grants made through it die with it.
+    pub async fn delete_team(&self, token: &str, id: &str) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/orgs/{id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
 }
 
 #[cfg(test)]

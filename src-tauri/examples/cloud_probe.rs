@@ -49,6 +49,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let detail = client.team_detail(&token, &team.id).await?;
             println!("TEAM_MEMBERS {}", detail.members.len());
             println!("TEAM_LIST {}", client.list_teams(&token).await?.len());
+            // Clean up: the probe must not leave a team behind on every run.
+            client.delete_team(&token, &team.id).await?;
+            println!(
+                "TEAM_DELETED {}",
+                if client.list_teams(&token).await?.iter().any(|t| t.id == team.id) {
+                    "still-listed"
+                } else {
+                    "gone"
+                }
+            );
 
             let (fresh, user) = client.refresh(&token).await?;
             println!("REFRESH_OK {}", user.email);
