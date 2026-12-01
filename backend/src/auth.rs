@@ -30,6 +30,8 @@ pub fn router(state: AppState) -> Router {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .merge(crate::mfa::routes())
+        .merge(crate::teams::routes())
         .with_state(state)
 }
 
@@ -53,10 +55,19 @@ struct LoginReq {
     password: String,
 }
 
+/// Login response. When the account has MFA enabled the password check succeeds
+/// but no session is issued yet: the body carries `mfa_required: true` and a
+/// short-lived `mfa_token` to exchange at `POST /mfa/login`.
 #[derive(Serialize)]
 struct LoginResp {
-    token: String,
-    user: User,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<User>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mfa_required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mfa_token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -64,8 +75,10 @@ struct ErrorResp {
     error: String,
 }
 
-enum ApiError {
+pub(crate) enum ApiError {
     Unauthorized,
+    Forbidden,
+    NotFound,
     BadRequest(String),
     Conflict(String),
     Internal,
@@ -75,6 +88,8 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized".to_string()),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_string()),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()),
             ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
             ApiError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string()),
@@ -85,7 +100,7 @@ impl IntoResponse for ApiError {
 
 // ---------- helpers ----------
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -96,13 +111,13 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn generate_token() -> String {
+pub(crate) fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::getrandom(&mut bytes).expect("os rng");
     hex(&bytes)
 }
 
-fn hash_token(token: &str) -> String {
+pub(crate) fn hash_token(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
 }
 
@@ -120,7 +135,7 @@ fn verify_password(password: &str, hash: &str) -> bool {
 }
 
 /// Resolve the bearer token in `Authorization: Bearer <token>` to a user.
-async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
+pub(crate) async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
     let token = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -217,6 +232,18 @@ async fn login(
         return Err(ApiError::Unauthorized);
     }
 
+    // Password is correct. If MFA is enabled, stop here and hand back a
+    // short-lived challenge instead of a session token.
+    if crate::mfa::enabled_for(&state.pool, &id).await? {
+        let mfa_token = crate::mfa::issue_challenge(&state.pool, &id).await?;
+        return Ok(Json(LoginResp {
+            token: None,
+            user: None,
+            mfa_required: Some(true),
+            mfa_token: Some(mfa_token),
+        }));
+    }
+
     let token = generate_token();
     let now = now_ms();
     let expires = now + 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -232,8 +259,10 @@ async fn login(
     .map_err(|_| ApiError::Internal)?;
 
     Ok(Json(LoginResp {
-        token,
-        user: User { id, email },
+        token: Some(token),
+        user: Some(User { id, email }),
+        mfa_required: None,
+        mfa_token: None,
     }))
 }
 

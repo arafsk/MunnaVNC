@@ -22,13 +22,31 @@ Environment variables (all optional):
 |---|---|---|---|
 | GET | `/health` | — | liveness probe |
 | POST | `/register` | — | `{ email, password }` → `{ id, email }` (password ≥ 8 chars) |
-| POST | `/login` | — | `{ email, password }` → `{ token, user }` |
+| POST | `/login` | — | `{ email, password }` → `{ token, user }`, or `{ mfa_required: true, mfa_token }` if TOTP is enabled |
 | POST | `/logout` | Bearer | invalidate the token |
 | GET | `/me` | Bearer | `{ id, email }` for the token's user |
+| POST | `/mfa/enroll` | Bearer | generate a TOTP secret → `{ secret, url }` (pending until confirmed) |
+| POST | `/mfa/confirm` | Bearer | `{ code }` → 204; enables TOTP for the account |
+| POST | `/mfa/login` | — | `{ mfa_token, code }` → `{ token, user }` (second login step) |
+| POST | `/orgs` | Bearer | `{ name }` → the new org; caller becomes `owner` |
+| GET | `/orgs` | Bearer | orgs the caller belongs to, with their `role` |
+| GET | `/orgs/{id}` | Bearer | org detail + member list (members only) |
+| DELETE | `/orgs/{id}` | Bearer | delete the org (owner only) |
+| POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`) |
+| PATCH | `/orgs/{id}/members/{user_id}` | Bearer | `{ role }` → change a role (owner only) |
+| DELETE | `/orgs/{id}/members/{user_id}` | Bearer | remove a member; members may remove themselves |
 
 Auth is `Authorization: Bearer <token>`. Tokens are opaque 32-byte values; the
 server stores their SHA-256 hash, so a database leak does not leak usable
 tokens. Passwords are hashed with Argon2.
+
+MFA is TOTP (SHA1, 6 digits, 30-second step, 1 step of skew). Once confirmed,
+`/login` returns a 5-minute `mfa_token` instead of a session token; exchange it
+at `/mfa/login` with a current code to get the real session token.
+
+Roles are ordered `owner > admin > member`. An admin may add/remove members but
+cannot grant admin or touch an admin/owner; only the owner can change roles or
+delete the org. The owner can never be removed or demoted.
 
 ## Test
 
