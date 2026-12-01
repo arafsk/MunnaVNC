@@ -10,9 +10,11 @@ Cross-platform remote desktop (VNC client + server) on Tauri 2 + React 19 + Type
 - `src-tauri/src/control.rs` — MunnaVNC control channel (chat + file transfer) on `rfb_port + 1`. Private extension; only speaks to MunnaVNC peers.
 - `src-tauri/src/server.rs` — Tauri commands `server_start` / `server_stop` / `server_status` / `chat_history` / `server_downloads`.
 - `src-tauri/src/lib.rs` — device/settings commands, JSON persistence, app state wiring.
+- `src-tauri/src/cloud_client.rs` — Tauri-free account HTTP client (login, MFA step, `/me`, logout); unit-tested.
+- `src-tauri/src/cloud.rs` — keychain-backed token + account commands (`auth_login`, `auth_me`, …); backend URL in `cloud.json`.
 - `src-tauri/tests/` — `rfb_live.rs` (end-to-end viewer vs `rfb_test_server.py`), `server_loopback.rs`, `control_loopback.rs`.
 - `backend/` — `munnavnc-server`, a separate crate (own `Cargo.lock`): axum + SQLite account service for M4 (register/login, TOTP MFA, orgs/teams with roles). Run its tests from `backend/`.
-- `src/lib/{api,vnc,keysym}.ts` — typed IPC wrappers; `src/pages/*` — Home, Devices, Settings, Session, ServerPanel; `src/styles.css` — all styling.
+- `src/lib/{api,vnc,keysym,cloud}.ts` — typed IPC wrappers; `src/pages/*` — Home, Devices, Settings, Session, ServerPanel, Recordings, Account; `src/styles.css` — all styling.
 - `docker/linux-build.Dockerfile` — headless Linux `.deb` + `.AppImage` build.
 
 ## Commands (verified)
@@ -62,6 +64,7 @@ No linter or formatter is configured for TS or Rust; do not invent one.
 - macOS host has only Command Line Tools, no full Xcode: builds work, signing/notarizing does not.
 - Linux bundles are arm64 unless built with `docker build --platform linux/amd64`.
 - `backend/` uses sqlx 0.9: `sqlx::query` only accepts **static** SQL strings (dynamic SQL is a compile error) — write a literal per statement. `db::connect` sets `create_if_missing`, so `DATABASE_URL=sqlite://<path>` creates the file on first run.
+- Account token lives in the OS keychain (`keyring`); `cloud.json` stores only the backend URL. `MUNNAVNC_API_URL` overrides it at launch. On Linux the keyring `sync-secret-service` backend is built with vendored libdbus, so CI needs no system packages. Keychain reads may prompt for unsigned dev builds — that is macOS, not a bug.
 
 ## Dev hooks (headless testing)
 
