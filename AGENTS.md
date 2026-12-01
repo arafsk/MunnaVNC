@@ -66,4 +66,4 @@ No linter or formatter is configured for TS or Rust; do not invent one.
 
 ## Milestones
 
-M0 shell (devices, settings, probe), M1 viewer (RFB decode + input) and M2 server (capture + injection) are done; M3 is partial (chat + file transfer land, recording + audio remain), then M4 cloud/teams. Keep the README status table in sync when a milestone lands.
+M0 shell (devices, settings, probe), M1 viewer (RFB decode + input) and M2 server (capture + injection) are done; M3 is partial (chat, file transfer and recording land, audio deferred), then M4 cloud/teams. Keep the README status table in sync when a milestone lands.

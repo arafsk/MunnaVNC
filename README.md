@@ -2,7 +2,7 @@
 
 MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide Both VNC Server and VNC Client Connection Build on Tauri 2 (Rust core + React/TypeScript UI).
 
-**Status: M0 (shell) + M1 (RFB viewer) + M2 (RFB server) complete; Linux build verified.**
+**Status: M0 shell + M1 viewer + M2 server complete; M3 chat/file/recording done, audio deferred; Linux build verified.**
 
 ## What works today
 
@@ -15,11 +15,12 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **RFB viewer engine**: handshake, Raw/CopyRect/DesktopSize decode, RGBA framebuffer, mouse + wheel + keyboard forwarding, clipboard passthrough, live resize, disconnect | ✅ **M1, tested end-to-end** |
 | **RFB server**: RFB 3.8 handshake, None + VNC-password auth (DES), Raw encoding, pointer/keyboard injection, view-only permission, loopback-bound listener | ✅ **M2, loopback-tested** |
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
-| File transfer, chat, recording, audio, annotations | ⏳ recording + audio remain |
+| **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
+| Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
 | Teams, relay, E2E, MFA | ⏳ M4 |
 
-`connect_device` deliberately returns an error explaining that the engine is M1 —
-this build does not pretend to stream a screen it cannot stream.
+`connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
+by host and port, not by stored device id alone.
 
 ## Layout
 
