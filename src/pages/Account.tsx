@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
-import type { CloudConfig, CloudUser } from "../types";
+import { useCallback, useEffect, useState } from "react";
+import type { CloudUser } from "../types";
 import { cloud } from "../lib/cloud";
 import { formatError } from "../lib/api";
 
 export default function Account() {
-  const [config, setConfig] = useState<CloudConfig | null>(null);
-  const [baseUrl, setBaseUrl] = useState("");
+  /** What the URL field shows (editable). */
+  const [serverInput, setServerInput] = useState("");
+  /** What the commands actually use (env override applied). */
+  const [effectiveUrl, setEffectiveUrl] = useState("");
   const [user, setUser] = useState<CloudUser | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -13,31 +15,43 @@ export default function Account() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Set when `/me` failed for a reason other than "no session". */
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+
+  const checkSession = useCallback(async () => {
+    setSessionError(null);
+    try {
+      setUser(await cloud.me());
+    } catch (e) {
+      // Keep `user` untouched: an unreachable server is not a sign-out.
+      setSessionError(formatError(e));
+    }
+  }, []);
 
   useEffect(() => {
     cloud
       .config()
       .then((c) => {
-        setConfig(c);
-        setBaseUrl(c.baseUrl);
+        setServerInput(c.baseUrl);
+        setEffectiveUrl(c.baseUrl);
       })
       .catch((e) => setError(formatError(e)));
-    cloud
-      .me()
-      .then(setUser)
-      .catch((e) => setError(formatError(e)));
-  }, []);
+    void checkSession();
+  }, [checkSession]);
 
   async function saveServer() {
     setError(null);
     setNotice(null);
     setBusy(true);
     try {
-      const c = await cloud.setBaseUrl(baseUrl);
-      setConfig(c);
-      setBaseUrl(c.baseUrl);
-      setNotice("Server URL saved");
+      const c = await cloud.setBaseUrl(serverInput);
+      setServerInput(c.baseUrl);
+      setEffectiveUrl(c.baseUrl);
+      setNotice("Server saved");
+      // Sessions are keyed by server, so the new server starts signed out.
+      await checkSession();
     } catch (e) {
       setError(formatError(e));
     } finally {
@@ -48,14 +62,17 @@ export default function Account() {
   async function signIn() {
     setError(null);
     setNotice(null);
+    setWarning(null);
     setBusy(true);
     try {
       const outcome = await cloud.login(email, password);
+      setWarning(outcome.warning ?? null);
       if (outcome.mfaRequired) {
         setMfaToken(outcome.mfaToken ?? null);
         setNotice("Enter the 6-digit code from your authenticator.");
       } else {
         setUser(outcome.user ?? null);
+        setSessionError(null);
         setPassword("");
         setNotice("Signed in");
       }
@@ -71,8 +88,10 @@ export default function Account() {
     setError(null);
     setBusy(true);
     try {
-      const u = await cloud.mfaLogin(mfaToken, code);
-      setUser(u);
+      const outcome = await cloud.mfaLogin(mfaToken, code);
+      setWarning(outcome.warning ?? null);
+      setUser(outcome.user ?? null);
+      setSessionError(null);
       setMfaToken(null);
       setCode("");
       setPassword("");
@@ -86,10 +105,13 @@ export default function Account() {
 
   async function signOut() {
     setError(null);
+    setNotice(null);
+    setWarning(null);
     setBusy(true);
     try {
       await cloud.logout();
       setUser(null);
+      setSessionError(null);
       setNotice("Signed out");
     } catch (e) {
       setError(formatError(e));
@@ -105,6 +127,11 @@ export default function Account() {
           {error}
         </div>
       )}
+      {warning && (
+        <div className="warn" style={{ marginBottom: 12 }}>
+          {warning}
+        </div>
+      )}
 
       <div className="settings-grid">
         <section className="panel">
@@ -118,9 +145,29 @@ export default function Account() {
                 Sign out
               </button>
             </>
+          ) : sessionError ? (
+            <>
+              <p style={{ margin: 0, color: "var(--muted)" }}>
+                Couldn't check your saved session. You may still be signed in —
+                the server just didn't answer.
+              </p>
+              <div className="error" style={{ marginTop: 10 }}>
+                {sessionError}
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button className="btn" onClick={checkSession} disabled={busy}>
+                  Retry
+                </button>
+              </div>
+            </>
           ) : (
             <p style={{ color: "var(--muted)", margin: 0 }}>
               Not signed in. Sign in to sync devices and teams.
+            </p>
+          )}
+          {notice && (
+            <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 12, marginBottom: 0 }}>
+              {notice}
             </p>
           )}
         </section>
@@ -132,8 +179,8 @@ export default function Account() {
             <input
               id="base-url"
               className="input"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              value={serverInput}
+              onChange={(e) => setServerInput(e.target.value)}
               placeholder="http://127.0.0.1:8080"
               spellCheck={false}
             />
@@ -144,8 +191,9 @@ export default function Account() {
             </button>
           </div>
           <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 12, marginBottom: 0 }}>
-            {config ? `Effective: ${config.baseUrl}. ` : ""}
-            <code>MUNNAVNC_API_URL</code> overrides this at launch.
+            {effectiveUrl ? `Effective: ${effectiveUrl}. ` : ""}
+            <code>MUNNAVNC_API_URL</code> overrides this at launch. Each server
+            keeps its own saved session.
           </p>
         </section>
 
@@ -179,6 +227,7 @@ export default function Account() {
                     onClick={() => {
                       setMfaToken(null);
                       setCode("");
+                      setNotice(null);
                     }}
                     disabled={busy}
                   >
@@ -220,11 +269,6 @@ export default function Account() {
                   </button>
                 </div>
               </>
-            )}
-            {notice && (
-              <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 12, marginBottom: 0 }}>
-                {notice}
-              </p>
             )}
           </section>
         )}

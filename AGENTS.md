@@ -64,7 +64,7 @@ No linter or formatter is configured for TS or Rust; do not invent one.
 - macOS host has only Command Line Tools, no full Xcode: builds work, signing/notarizing does not.
 - Linux bundles are arm64 unless built with `docker build --platform linux/amd64`.
 - `backend/` uses sqlx 0.9: `sqlx::query` only accepts **static** SQL strings (dynamic SQL is a compile error) — write a literal per statement. `db::connect` sets `create_if_missing`, so `DATABASE_URL=sqlite://<path>` creates the file on first run.
-- Account token lives in the OS keychain (`keyring`); `cloud.json` stores only the backend URL. `MUNNAVNC_API_URL` overrides it at launch. On Linux the keyring `sync-secret-service` backend is built with vendored libdbus, so CI needs no system packages. Keychain reads may prompt for unsigned dev builds — that is macOS, not a bug.
+- Account token lives in the OS keychain (`keyring`); `cloud.json` stores only the backend URL. `MUNNAVNC_API_URL` overrides it at launch. The keychain account is the normalised backend URL, so switching servers never reuses another server's session. `cloud.rs::TokenCache` is generic over a `TokenStore` trait so the persistence/caching rules are unit-tested against an in-memory store; `keychain_round_trip` is `#[ignore]` because the real keychain can prompt (`cargo test --lib keychain_round_trip -- --ignored`). On Linux the keyring `sync-secret-service` backend is built with vendored libdbus, so CI needs no system packages. Keychain reads may prompt for unsigned dev builds — that is macOS, not a bug. A keychain failure must surface as an error, never as "signed out".
 
 ## Dev hooks (headless testing)
 

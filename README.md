@@ -84,6 +84,20 @@ Open **Account**, set the backend URL, and sign in. The session token is stored 
 the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret
 Service), so it survives restarts; the app checks `/me` when the page opens.
 
+Sessions are keyed by backend URL, so pointing the app at another server starts
+signed out instead of reusing the previous server's token. The token never enters
+the webview: every authenticated call is made in Rust (`cloud_client.rs`), and
+`src/lib/cloud.ts` is only the typed IPC surface. If the keychain refuses a read
+or write, the app says so instead of pretending you are signed out — a failed
+save keeps the session for the current run and warns that a restart will need a
+new sign-in.
+
+The OS keychain round-trip is opt-in in tests because it can prompt:
+
+```bash
+cd src-tauri && cargo test --lib keychain_round_trip -- --ignored
+```
+
 ## Design notes
 
 - **Honest UI.** No simulated devices, no fake "online" dots, no placeholder

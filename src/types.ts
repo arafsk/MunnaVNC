@@ -52,4 +52,6 @@ export interface LoginOutcome {
   mfaRequired: boolean;
   mfaToken?: string;
   user?: CloudUser;
+  /** Set when the session is live but could not be saved to the keychain. */
+  warning?: string;
 }

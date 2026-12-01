@@ -27,15 +27,19 @@ pub enum LoginResult {
 #[derive(Debug)]
 pub enum CloudError {
     Unauthorized,
-    Message(String),
+    /// The server answered, but with an error or something we could not parse.
+    Rejected(String),
+    /// The request never completed (DNS, connection, timeout).
     Transport(String),
+    /// The configured server URL is unusable.
+    Config(String),
 }
 
 impl std::fmt::Display for CloudError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CloudError::Unauthorized => write!(f, "invalid email or password"),
-            CloudError::Message(m) => write!(f, "{m}"),
+            CloudError::Rejected(m) | CloudError::Config(m) => write!(f, "{m}"),
             CloudError::Transport(m) => write!(f, "cannot reach server: {m}"),
         }
     }
@@ -66,10 +70,10 @@ struct ErrorResp {
 pub fn normalize_base_url(raw: &str) -> Result<String, CloudError> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
-        return Err(CloudError::Message("server URL is empty".into()));
+        return Err(CloudError::Config("server URL is empty".into()));
     }
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err(CloudError::Message(
+        return Err(CloudError::Config(
             "server URL must start with http:// or https://".into(),
         ));
     }
@@ -86,15 +90,11 @@ impl Client {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .build()
-            .map_err(|e| CloudError::Message(format!("http client: {e}")))?;
+            .map_err(|e| CloudError::Transport(format!("http client: {e}")))?;
         Ok(Self {
             http,
             base_url: normalize_base_url(base_url)?,
         })
-    }
-
-    pub fn base_url(&self) -> &str {
-        &self.base_url
     }
 
     fn url(&self, path: &str) -> String {
@@ -111,7 +111,7 @@ impl Client {
             .await
             .ok()
             .and_then(|e| e.error);
-        CloudError::Message(message.unwrap_or_else(|| format!("server returned {status}")))
+        CloudError::Rejected(message.unwrap_or_else(|| format!("server returned {status}")))
     }
 
     /// Password step. Returns a session token, or an MFA challenge token.
@@ -129,20 +129,20 @@ impl Client {
         let body: LoginResp = resp
             .json()
             .await
-            .map_err(|e| CloudError::Message(format!("bad login response: {e}")))?;
+            .map_err(|e| CloudError::Rejected(format!("bad login response: {e}")))?;
 
         if body.mfa_required.unwrap_or(false) {
             let mfa_token = body
                 .mfa_token
-                .ok_or_else(|| CloudError::Message("server requested MFA without a token".into()))?;
+                .ok_or_else(|| CloudError::Rejected("server requested MFA without a token".into()))?;
             Ok(LoginResult::Mfa { mfa_token })
         } else {
             let token = body
                 .token
-                .ok_or_else(|| CloudError::Message("server returned no token".into()))?;
+                .ok_or_else(|| CloudError::Rejected("server returned no token".into()))?;
             let user = body
                 .user
-                .ok_or_else(|| CloudError::Message("server returned no user".into()))?;
+                .ok_or_else(|| CloudError::Rejected("server returned no user".into()))?;
             Ok(LoginResult::Session { token, user })
         }
     }
@@ -166,7 +166,7 @@ impl Client {
         let body: SessionResp = resp
             .json()
             .await
-            .map_err(|e| CloudError::Message(format!("bad MFA response: {e}")))?;
+            .map_err(|e| CloudError::Rejected(format!("bad MFA response: {e}")))?;
         Ok((body.token, body.user))
     }
 
@@ -188,7 +188,7 @@ impl Client {
         let user = resp
             .json()
             .await
-            .map_err(|e| CloudError::Message(format!("bad /me response: {e}")))?;
+            .map_err(|e| CloudError::Rejected(format!("bad /me response: {e}")))?;
         Ok(Some(user))
     }
 

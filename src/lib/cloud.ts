@@ -12,7 +12,7 @@ export const cloud = {
     invoke<LoginOutcome>("auth_login", { email, password }),
 
   mfaLogin: (mfaToken: string, code: string) =>
-    invoke<CloudUser>("auth_mfa_login", { mfaToken, code }),
+    invoke<LoginOutcome>("auth_mfa_login", { mfaToken, code }),
 
   me: () => invoke<CloudUser | null>("auth_me"),
 
