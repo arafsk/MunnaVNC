@@ -278,6 +278,57 @@ body {
 .badge.online { color: var(--ok); border-color: rgba(34, 197, 94, 0.35); }
 .badge.offline { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); }
 
+/* A quiet note under a toolbar or above a panel. */
+.banner {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.banner-row { display: flex; gap: 8px; align-items: center; }
+
+/* The team registry panel: header row, then rows. */
+.team-panel { padding: 0; overflow: hidden; margin-bottom: 16px; }
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.panel-head-action { margin-left: auto; }
+
+.panel-note { padding: 12px; font-size: 12px; color: var(--muted); }
+.panel-note.error { margin: 0 12px 12px; }
+
+/* Shared row pieces. */
+.row-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.row-actions { display: flex; gap: 6px; }
+.ellipsis { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+
+.modal-note { margin-top: 0; font-size: 12px; color: var(--muted); }
+
+/* Team members list. */
+.team-members { margin-top: 12px; }
+
+.team-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.team-member:last-child { border-bottom: none; }
+
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar .grow { flex: 1; min-width: 180px; }
 

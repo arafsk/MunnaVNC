@@ -48,6 +48,65 @@ export interface CloudConfig {
   baseUrl: string;
 }
 
+export type DevicePermission = "view" | "control";
+
+/** A device in the account backend's registry, owned or shared. */
+export interface CloudDevice {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  ownerId: string;
+  ownerEmail: string;
+  /** `owner`, or the permission granted to the signed-in user. */
+  role: string;
+}
+
+/**
+ * Whether a session opened on this device must not send input.
+ *
+ * Fails closed: only an explicit `control` or `owner` grant allows input, so
+ * an unknown role from the backend cannot be amplified into control.
+ */
+export function isViewOnlyRole(role: string): boolean {
+  return role !== "control" && role !== "owner";
+}
+
+export interface DeviceShare {
+  userId: string;
+  email: string;
+  permission: DevicePermission;
+  /** The team the grant was made through. */
+  orgId: string;
+  /** The team's name, when the backend can still resolve it. */
+  orgName?: string | null;
+  /** Whether the grant still grants access. */
+  active: boolean;
+}
+
+/** A team (organization) the signed-in user belongs to. */
+export interface Team {
+  id: string;
+  name: string;
+  /** The signed-in user's role: `owner`, `admin` or `member`. */
+  role: string;
+  createdAt: number;
+}
+
+export interface TeamMember {
+  userId: string;
+  email: string;
+  role: string;
+}
+
+/** A team with its member list. */
+export interface TeamDetail {
+  id: string;
+  name: string;
+  role: string;
+  members: TeamMember[];
+}
+
 export interface SessionOutcome {
   user: CloudUser;
   /** Set when the session is live but could not be saved to the keychain. */

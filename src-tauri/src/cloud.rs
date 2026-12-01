@@ -6,11 +6,20 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::cloud_client::{Client, CloudError, LoginResult, User, normalize_base_url};
+use crate::cloud_client::{
+    Client, CloudDevice, CloudError, DeviceShare, LoginResult, Team, TeamDetail, TeamMember, User,
+    normalize_base_url,
+};
 use crate::{data_dir, read_json, write_json};
 
 const KEYCHAIN_SERVICE: &str = "MunnaVNC";
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
+
+/// One wording for "your session is gone, sign in again".
+const SESSION_EXPIRED: &str = "session expired — sign in again";
+
+/// One wording for "there is no session".
+const NOT_SIGNED_IN: &str = "not signed in";
 
 // ---------- token storage ----------
 
@@ -294,7 +303,7 @@ pub async fn auth_refresh(
 ) -> Result<SessionOutcome, String> {
     let (url, client) = target(&app)?;
     let Some(token) = state.tokens.get(&url)? else {
-        return Err("not signed in".into());
+        return Err(NOT_SIGNED_IN.into());
     };
     match client.refresh(&token).await {
         Ok((fresh, user)) => Ok(SessionOutcome {
@@ -304,7 +313,7 @@ pub async fn auth_refresh(
         Err(CloudError::Unauthorized) => {
             // The token was already rotated or revoked elsewhere.
             let _ = state.tokens.clear(&url);
-            Err("session expired — sign in again".into())
+            Err(SESSION_EXPIRED.into())
         }
         Err(e) => Err(e.to_string()),
     }
@@ -323,6 +332,230 @@ pub async fn auth_logout(
         let _ = client.logout(&token).await;
     }
     state.tokens.clear(&url)
+}
+
+// ---------- cloud devices ----------
+
+/// The signed-in client plus the token, or a plain "sign in" error.
+fn signed_in(app: &AppHandle, state: &CloudState) -> Result<(String, Client, String), String> {
+    let (url, client) = target(app)?;
+    let Some(token) = state.tokens.get(&url)? else {
+        return Err(NOT_SIGNED_IN.into());
+    };
+    Ok((url, client, token))
+}
+
+/// A 401 means the token is dead: drop it so the UI stops pretending otherwise.
+///
+/// Generic over the store so the rule is unit-tested without the OS keychain.
+fn device_error<S: TokenStore>(url: &str, state: &TokenCache<S>, error: CloudError) -> String {
+    if matches!(error, CloudError::Unauthorized) {
+        let _ = state.clear(url);
+        return SESSION_EXPIRED.into();
+    }
+    error.to_string()
+}
+
+/// The devices in the account registry.
+///
+/// `None` means "not signed in" — the same signal `auth_me` uses, so the UI
+/// never has to guess from an error string. A failure keeps the error and
+/// leaves the caller's last good list alone.
+#[tauri::command]
+pub async fn cloud_devices(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<Option<Vec<CloudDevice>>, String> {
+    let (url, client) = target(&app)?;
+    let Some(token) = state.tokens.get(&url)? else {
+        return Ok(None);
+    };
+    match client.list_devices(&token).await {
+        Ok(devices) => Ok(Some(devices)),
+        Err(CloudError::Unauthorized) => {
+            // The token is dead: drop it and report "signed out" rather than
+            // an empty registry.
+            let _ = state.tokens.clear(&url);
+            Ok(None)
+        }
+        Err(e) => Err(device_error(&url, &state.tokens, e)),
+    }
+}
+
+#[tauri::command]
+pub async fn cloud_device_create(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    name: String,
+    host: String,
+    port: i64,
+) -> Result<CloudDevice, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .create_device(&token, &name, &host, port)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_update(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    name: String,
+    host: String,
+    port: i64,
+) -> Result<CloudDevice, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .update_device(&token, &id, &name, &host, port)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_delete(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .delete_device(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_share(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    email: String,
+    permission: String,
+    org_id: Option<String>,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .share_device(&token, &id, &email, &permission, org_id.as_deref())
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_shares(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<Vec<DeviceShare>, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .list_shares(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_update_share(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    user_id: String,
+    permission: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .update_share(&token, &id, &user_id, &permission)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+#[tauri::command]
+pub async fn cloud_device_revoke_share(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    user_id: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .revoke_share(&token, &id, &user_id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+// ---------- teams ----------
+
+/// The teams the signed-in user belongs to.
+#[tauri::command]
+pub async fn cloud_teams(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<Vec<Team>, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .list_teams(&token)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// Create a team; the caller becomes its owner.
+#[tauri::command]
+pub async fn cloud_team_create(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    name: String,
+) -> Result<Team, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .create_team(&token, &name)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// A team with its member list.
+#[tauri::command]
+pub async fn cloud_team_detail(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<TeamDetail, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .team_detail(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// Add a member by email. The role defaults to `member`.
+#[tauri::command]
+pub async fn cloud_team_add_member(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    email: String,
+    role: Option<String>,
+) -> Result<TeamMember, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .add_team_member(&token, &id, &email, role.as_deref())
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// Remove a member from a team. Grants made through that team die with it.
+#[tauri::command]
+pub async fn cloud_team_remove_member(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+    user_id: String,
+) -> Result<(), String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .remove_team_member(&token, &id, &user_id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
 }
 
 #[cfg(test)]
@@ -458,6 +691,31 @@ mod tests {
         assert!(cache.clear(URL).is_err());
         // The in-memory cache is still cleared, so the UI can sign out.
         assert_eq!(cache.get(URL).unwrap(), None);
+    }
+
+    #[test]
+    fn a_401_drops_the_token() {
+        let store = Arc::new(MemoryStore::default());
+        let cache = TokenCache::new(store.clone());
+        cache.set(URL, "t1").unwrap();
+
+        let message = device_error(URL, &cache, CloudError::Unauthorized);
+        assert_eq!(message, SESSION_EXPIRED);
+        // Gone from memory and from the keychain: a dead token must not be
+        // reused on the next request.
+        assert_eq!(cache.get(URL).unwrap(), None);
+        assert_eq!(TokenCache::new(store).get(URL).unwrap(), None);
+    }
+
+    #[test]
+    fn other_errors_keep_the_token() {
+        let store = Arc::new(MemoryStore::default());
+        let cache = TokenCache::new(store.clone());
+        cache.set(URL, "t1").unwrap();
+
+        let message = device_error(URL, &cache, CloudError::Transport("no route".into()));
+        assert!(message.contains("no route"));
+        assert_eq!(cache.get(URL).unwrap().as_deref(), Some("t1"));
     }
 
     /// Touches the real OS keychain, which can prompt, so it is opt-in:

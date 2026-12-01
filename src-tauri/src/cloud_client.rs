@@ -15,6 +15,68 @@ pub struct User {
     pub email: String,
 }
 
+/// A device in the cloud registry. The backend speaks snake_case; the Tauri IPC
+/// layer serialises camelCase to match the rest of the app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct CloudDevice {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: i64,
+    pub owner_id: String,
+    pub owner_email: String,
+    /// `owner`, or the permission granted to the caller (`view` / `control`).
+    pub role: String,
+}
+
+/// One grant on a device, as listed to its owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct DeviceShare {
+    pub user_id: String,
+    pub email: String,
+    pub permission: String,
+    /// The team the grant was made through. A grant only counts while the
+    /// grantee is still in that team.
+    pub org_id: String,
+    /// The team's name, when the backend can still resolve it.
+    pub org_name: Option<String>,
+    /// Whether the grant still grants access.
+    pub active: bool,
+}
+
+/// A team (organization) the signed-in user belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Team {
+    pub id: String,
+    pub name: String,
+    /// The caller's role: `owner`, `admin` or `member`.
+    pub role: String,
+    pub created_at: i64,
+}
+
+/// One member of a team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct TeamMember {
+    pub user_id: String,
+    pub email: String,
+    pub role: String,
+}
+
+/// A team with its member list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct TeamDetail {
+    pub id: String,
+    pub name: String,
+    /// The caller's role in the team.
+    pub role: String,
+    pub members: Vec<TeamMember>,
+}
+
 /// Result of the password step of login.
 #[derive(Clone, Debug)]
 pub enum LoginResult {
@@ -123,13 +185,7 @@ impl Client {
             .send()
             .await
             .map_err(|e| CloudError::Transport(e.to_string()))?;
-        if !resp.status().is_success() {
-            return Err(Self::error_for(resp).await);
-        }
-        let body: LoginResp = resp
-            .json()
-            .await
-            .map_err(|e| CloudError::Rejected(format!("bad login response: {e}")))?;
+        let body: LoginResp = Self::parse_json(resp, "login").await?;
 
         if body.mfa_required.unwrap_or(false) {
             let mfa_token = body
@@ -160,13 +216,7 @@ impl Client {
             .send()
             .await
             .map_err(|e| CloudError::Transport(e.to_string()))?;
-        if !resp.status().is_success() {
-            return Err(Self::error_for(resp).await);
-        }
-        let body: SessionResp = resp
-            .json()
-            .await
-            .map_err(|e| CloudError::Rejected(format!("bad MFA response: {e}")))?;
+        let body: SessionResp = Self::parse_json(resp, "MFA").await?;
         Ok((body.token, body.user))
     }
 
@@ -179,13 +229,7 @@ impl Client {
             .send()
             .await
             .map_err(|e| CloudError::Transport(e.to_string()))?;
-        if !resp.status().is_success() {
-            return Err(Self::error_for(resp).await);
-        }
-        let body: SessionResp = resp
-            .json()
-            .await
-            .map_err(|e| CloudError::Rejected(format!("bad refresh response: {e}")))?;
+        let body: SessionResp = Self::parse_json(resp, "refresh").await?;
         Ok((body.token, body.user))
     }
 
@@ -201,13 +245,7 @@ impl Client {
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Ok(None);
         }
-        if !resp.status().is_success() {
-            return Err(Self::error_for(resp).await);
-        }
-        let user = resp
-            .json()
-            .await
-            .map_err(|e| CloudError::Rejected(format!("bad /me response: {e}")))?;
+        let user: User = Self::parse_json(resp, "/me").await?;
         Ok(Some(user))
     }
 
@@ -220,11 +258,263 @@ impl Client {
             .send()
             .await
             .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty_or_unauthorized(resp).await
+    }
+
+    // ---------- devices ----------
+
+    /// Devices the user owns plus the ones shared with them, each tagged with the
+    /// caller's `role` (`owner` / `view` / `control`).
+    pub async fn list_devices(&self, token: &str) -> Result<Vec<CloudDevice>, CloudError> {
+        let resp = self
+            .http
+            .get(self.url("/devices"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "device list").await
+    }
+
+    pub async fn create_device(
+        &self,
+        token: &str,
+        name: &str,
+        host: &str,
+        port: i64,
+    ) -> Result<CloudDevice, CloudError> {
+        let resp = self
+            .http
+            .post(self.url("/devices"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": name, "host": host, "port": port }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "device").await
+    }
+
+    pub async fn update_device(
+        &self,
+        token: &str,
+        id: &str,
+        name: &str,
+        host: &str,
+        port: i64,
+    ) -> Result<CloudDevice, CloudError> {
+        let resp = self
+            .http
+            .patch(self.url(&format!("/devices/{id}")))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": name, "host": host, "port": port }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "device").await
+    }
+
+    pub async fn delete_device(&self, token: &str, id: &str) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/devices/{id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    /// Grant (or change) `email`'s permission on a device.
+    ///
+    /// The grant is bound to one team. `org_id` picks it; without it the
+    /// backend uses the oldest team both of you belong to.
+    pub async fn share_device(
+        &self,
+        token: &str,
+        id: &str,
+        email: &str,
+        permission: &str,
+        org_id: Option<&str>,
+    ) -> Result<(), CloudError> {
+        let mut body = serde_json::json!({ "email": email, "permission": permission });
+        if let Some(org_id) = org_id {
+            body["org_id"] = serde_json::Value::String(org_id.to_string());
+        }
+        let resp = self
+            .http
+            .post(self.url(&format!("/devices/{id}/shares")))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    pub async fn list_shares(&self, token: &str, id: &str) -> Result<Vec<DeviceShare>, CloudError> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/devices/{id}/shares")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "share list").await
+    }
+
+    pub async fn update_share(
+        &self,
+        token: &str,
+        id: &str,
+        user_id: &str,
+        permission: &str,
+    ) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .patch(self.url(&format!("/devices/{id}/shares/{user_id}")))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "permission": permission }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    pub async fn revoke_share(
+        &self,
+        token: &str,
+        id: &str,
+        user_id: &str,
+    ) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/devices/{id}/shares/{user_id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    async fn parse_json<T: serde::de::DeserializeOwned>(
+        resp: reqwest::Response,
+        what: &str,
+    ) -> Result<T, CloudError> {
+        if !resp.status().is_success() {
+            return Err(Self::error_for(resp).await);
+        }
+        resp.json()
+            .await
+            .map_err(|e| CloudError::Rejected(format!("bad {what} response: {e}")))
+    }
+
+    async fn expect_empty(resp: reqwest::Response) -> Result<(), CloudError> {
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(Self::error_for(resp).await)
+        }
+    }
+
+    /// Like [`Self::expect_empty`], but "already signed out" counts as success:
+    /// the caller wanted the token gone, and it is.
+    async fn expect_empty_or_unauthorized(resp: reqwest::Response) -> Result<(), CloudError> {
         if resp.status().is_success() || resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             Ok(())
         } else {
             Err(Self::error_for(resp).await)
         }
+    }
+
+    // ---------- teams ----------
+
+    /// The teams the user belongs to.
+    pub async fn list_teams(&self, token: &str) -> Result<Vec<Team>, CloudError> {
+        let resp = self
+            .http
+            .get(self.url("/orgs"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "team list").await
+    }
+
+    /// Create a team; the caller becomes its owner.
+    pub async fn create_team(&self, token: &str, name: &str) -> Result<Team, CloudError> {
+        let resp = self
+            .http
+            .post(self.url("/orgs"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": name }))
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "team").await
+    }
+
+    /// A team with its member list.
+    pub async fn team_detail(&self, token: &str, id: &str) -> Result<TeamDetail, CloudError> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/orgs/{id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "team").await
+    }
+
+    /// Add a member by email. The role defaults to `member`.
+    pub async fn add_team_member(
+        &self,
+        token: &str,
+        id: &str,
+        email: &str,
+        role: Option<&str>,
+    ) -> Result<TeamMember, CloudError> {
+        let mut body = serde_json::json!({ "email": email });
+        if let Some(role) = role {
+            body["role"] = serde_json::Value::String(role.to_string());
+        }
+        let resp = self
+            .http
+            .post(self.url(&format!("/orgs/{id}/members")))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::parse_json(resp, "member").await
+    }
+
+    /// Remove a member from a team. Grants made through it die with it.
+    pub async fn remove_team_member(
+        &self,
+        token: &str,
+        id: &str,
+        user_id: &str,
+    ) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/orgs/{id}/members/{user_id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
+    }
+
+    /// Delete a team. Grants made through it die with it.
+    pub async fn delete_team(&self, token: &str, id: &str) -> Result<(), CloudError> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/orgs/{id}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        Self::expect_empty(resp).await
     }
 }
 
@@ -267,5 +557,51 @@ mod tests {
         assert!(body.mfa_required.unwrap_or(false));
         assert_eq!(body.mfa_token.as_deref(), Some("m"));
         assert!(body.token.is_none());
+    }
+
+    #[test]
+    fn device_list_reads_snake_case_and_serialises_camel_case() {
+        let raw = r#"[
+            {"id":"d1","name":"Studio Mac","host":"10.0.0.5","port":5900,
+             "owner_id":"u1","owner_email":"alice@example.com","role":"view"}
+        ]"#;
+        let devices: Vec<CloudDevice> = serde_json::from_str(raw).unwrap();
+        assert_eq!(devices[0].owner_id, "u1");
+        assert_eq!(devices[0].role, "view");
+
+        // The webview side sees camelCase, like every other IPC struct.
+        let json = serde_json::to_string(&devices[0]).unwrap();
+        assert!(json.contains("\"ownerEmail\":\"alice@example.com\""));
+        assert!(json.contains("\"ownerId\":\"u1\""));
+    }
+
+    #[test]
+    fn parses_device_shares() {
+        let raw = r#"[{"user_id":"u2","email":"bob@example.com","permission":"control",
+                       "org_id":"o1","org_name":"Studio","active":true}]"#;
+        let shares: Vec<DeviceShare> = serde_json::from_str(raw).unwrap();
+        assert_eq!(shares[0].user_id, "u2");
+        assert_eq!(shares[0].permission, "control");
+        assert_eq!(shares[0].org_id, "o1");
+        assert_eq!(shares[0].org_name.as_deref(), Some("Studio"));
+        assert!(shares[0].active);
+
+        // The backend speaks snake_case; the IPC layer speaks camelCase.
+        let json = serde_json::to_string(&shares[0]).unwrap();
+        assert!(json.contains("\"userId\""), "{json}");
+        assert!(json.contains("\"orgId\""), "{json}");
+        assert!(json.contains("\"orgName\""), "{json}");
+    }
+
+    #[test]
+    fn parses_teams() {
+        let raw = r#"[{"id":"o1","name":"Studio","role":"owner","created_at":42}]"#;
+        let teams: Vec<Team> = serde_json::from_str(raw).unwrap();
+        assert_eq!(teams[0].name, "Studio");
+        assert_eq!(teams[0].role, "owner");
+        assert_eq!(teams[0].created_at, 42);
+
+        let json = serde_json::to_string(&teams[0]).unwrap();
+        assert!(json.contains("\"createdAt\""), "{json}");
     }
 }

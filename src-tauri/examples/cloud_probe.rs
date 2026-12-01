@@ -20,6 +20,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let me = client.me(&token).await?;
             println!("ME {}", me.map(|u| u.email).unwrap_or_default());
 
+            let device = client
+                .create_device(&token, "Probe Mac", "127.0.0.1", 5901)
+                .await?;
+            println!("DEVICE_CREATED {} role={}", device.name, device.role);
+            println!("DEVICE_LIST {}", client.list_devices(&token).await?.len());
+
+            let updated = client
+                .update_device(&token, &device.id, "Probe Mac 2", "127.0.0.1", 5902)
+                .await?;
+            println!("DEVICE_UPDATED {} port={}", updated.name, updated.port);
+
+            client.delete_device(&token, &device.id).await?;
+            let still_listed = client
+                .list_devices(&token)
+                .await?
+                .iter()
+                .any(|d| d.id == device.id);
+            println!(
+                "DEVICE_DELETED {}",
+                if still_listed { "still-listed" } else { "gone" }
+            );
+
+            // Teams: the registry is only shareable through one, so check the
+            // team endpoints the client now uses too.
+            let team = client.create_team(&token, "Probe Team").await?;
+            println!("TEAM_CREATED {} role={}", team.name, team.role);
+            let detail = client.team_detail(&token, &team.id).await?;
+            println!("TEAM_MEMBERS {}", detail.members.len());
+            println!("TEAM_LIST {}", client.list_teams(&token).await?.len());
+            // Clean up: the probe must not leave a team behind on every run.
+            client.delete_team(&token, &team.id).await?;
+            println!(
+                "TEAM_DELETED {}",
+                if client.list_teams(&token).await?.iter().any(|t| t.id == team.id) {
+                    "still-listed"
+                } else {
+                    "gone"
+                }
+            );
+
             let (fresh, user) = client.refresh(&token).await?;
             println!("REFRESH_OK {}", user.email);
             println!(

@@ -3,5 +3,6 @@
 
 pub mod auth;
 pub mod db;
+pub mod devices;
 pub mod mfa;
 pub mod teams;

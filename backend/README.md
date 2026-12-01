@@ -34,9 +34,17 @@ Environment variables (all optional):
 | GET | `/orgs/{id}` | Bearer | org detail + member list (members only) |
 | PATCH | `/orgs/{id}` | Bearer | `{ name }` → rename the org (admin/owner) |
 | DELETE | `/orgs/{id}` | Bearer | delete the org (owner only) |
-| POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`) |
+| POST | `/orgs/{id}/members` | Bearer | `{ email, role? }` → add a member (admin/owner; role defaults to `member`). An address with no account here gets a plain "not on this server" answer |
 | PATCH | `/orgs/{id}/members/{user_id}` | Bearer | `{ role }` → change a role, or `"owner"` to transfer ownership (owner only) |
-| DELETE | `/orgs/{id}/members/{user_id}` | Bearer | remove a member; members may remove themselves |
+| DELETE | `/orgs/{id}/members/{user_id}` | Bearer | remove a member; members may remove themselves. Grants made through this org are deleted with the membership |
+| POST | `/devices` | Bearer | `{ name, host, port }` → the new device, owned by the caller |
+| GET | `/devices` | Bearer | devices the caller owns plus those shared with them, each with `role` (`owner`/`view`/`control`) and `owner_email` |
+| PATCH | `/devices/{id}` | Bearer | `{ name?, host?, port? }` (owner only) |
+| DELETE | `/devices/{id}` | Bearer | delete the device and its grants (owner only) |
+| POST | `/devices/{id}/shares` | Bearer | `{ email, permission, org_id? }` → 204; owner only, target must be in the org the grant is bound to (`org_id` defaults to the oldest org both of them share) |
+| GET | `/devices/{id}/shares` | Bearer | `[{ user_id, email, permission, org_id, org_name, active }]` (owner only) |
+| PATCH | `/devices/{id}/shares/{user_id}` | Bearer | `{ permission }` → 204 (owner only) |
+| DELETE | `/devices/{id}/shares/{user_id}` | Bearer | revoke a grant → 204 (owner only) |
 
 Auth is `Authorization: Bearer <token>`. Tokens are opaque 32-byte values; the
 server stores their SHA-256 hash, so a database leak does not leak usable
@@ -63,6 +71,28 @@ Roles are ordered `owner > admin > member`. An admin may add/remove members but
 cannot grant admin or touch an admin/owner; only the owner can rename the org,
 change roles, or delete it. The owner is never removed or demoted, and can hand
 ownership to another member (who becomes owner while the caller becomes admin).
+
+Device sharing is a per-user grant (`view` or `control`), and every grant is
+**bound to the org it was made through** — `device_shares.org_id`. A grant only
+counts while the owner and the viewer are still members of *that* org, and the
+join is re-checked on every read rather than cached, so revoking a grant takes
+effect on the next list.
+
+The binding is what makes a revoke durable. Leaving an org deletes the grants
+made through it, so re-adding the member — or creating a new org with them in
+it — cannot revive an old grant; only a fresh grant can. Without that binding
+anyone could re-arm an ex-teammate's access, because creating an org and adding
+a member to it needs no consent from the member.
+
+An org-wide "share with the team" can be added later as sugar that expands to
+these grants.
+
+One residual leak: an org admin can still tell a registered address from an
+unregistered one when adding a member, because adding a known address succeeds
+and adding an unknown one does not. Closing that needs an invitation flow
+(an invite for an address that has no account yet), which is not implemented.
+The share endpoint has no such gap — both an unknown address and one without a
+shared team get the same answer.
 
 ## Test
 

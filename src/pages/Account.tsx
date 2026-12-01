@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CloudUser } from "../types";
+import type { CloudUser, Team, TeamDetail } from "../types";
 import { cloud } from "../lib/cloud";
 import { formatError } from "../lib/api";
 
@@ -300,7 +300,254 @@ export default function Account() {
             )}
           </section>
         )}
+
+        {user && <TeamsPanel user={user} />}
       </div>
     </>
+  );
+}
+
+/**
+ * Teams: the groups a device grant can be bound to.
+ *
+ * Sharing needs two accounts in the same team, so this is the piece that
+ * makes the registry usable without a curl against the backend.
+ */
+function TeamsPanel({ user }: { user: CloudUser }) {
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [selected, setSelected] = useState("");
+  const [detail, setDetail] = useState<TeamDetail | null>(null);
+  const [newName, setNewName] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  /** The team list could not be loaded: it is not an empty list. */
+  const [teamsError, setTeamsError] = useState<string | null>(null);
+  /** The member list could not be loaded: it is not an empty list. */
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** Member waiting to be removed, with their email for the prompt. */
+  const [removing, setRemoving] = useState<{ userId: string; email: string } | null>(null);
+
+  const loadTeams = useCallback(async () => {
+    try {
+      const list = await cloud.listTeams();
+      setTeams(list);
+      setTeamsError(null);
+      setSelected((cur) => (cur && list.some((t) => t.id === cur) ? cur : list[0]?.id || ""));
+    } catch (e) {
+      setTeamsError(formatError(e));
+      setError(formatError(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTeams();
+  }, [loadTeams]);
+
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null);
+      setDetailError(null);
+      return;
+    }
+    let cancelled = false;
+    cloud
+      .teamDetail(selected)
+      .then((d) => {
+        if (cancelled) return;
+        setDetail(d);
+        setDetailError(null);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        // A stale member list would still show a removed member.
+        setDetail(null);
+        setDetailError(formatError(e));
+        setError(formatError(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  async function create() {
+    setError(null);
+    setBusy(true);
+    try {
+      const team = await cloud.createTeam(newName.trim());
+      setNewName("");
+      await loadTeams();
+      setSelected(team.id);
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addMember() {
+    if (!selected) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await cloud.addTeamMember(selected, memberEmail.trim());
+      setMemberEmail("");
+      setDetail(await cloud.teamDetail(selected));
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMember(userId: string) {
+    if (!selected) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await cloud.removeTeamMember(selected, userId);
+      setRemoving(null);
+      const fresh = await cloud.teamDetail(selected);
+      setDetail(fresh);
+      // Leaving a team can leave you without it.
+      if (!fresh.members.some((m) => m.email === user.email)) {
+        await loadTeams();
+      }
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** The caller may remove members when they administer the team, and anyone
+   * may remove themselves. */
+  const mayRemove = (role: string, email: string) =>
+    role !== "owner" && (role === "admin" || email === user.email);
+
+  return (
+    <section className="panel">
+      <h2>Teams</h2>
+      {error && <div className="error" style={{ marginBottom: 10 }}>{error}</div>}
+
+      {teamsError ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          Couldn't load your teams: {teamsError}
+        </p>
+      ) : teams.length === 0 ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          You are not in a team yet. A team is what makes a device shareable: a grant is
+          bound to one team, and it ends when the other person leaves it.
+        </p>
+      ) : (
+        <>
+          <div className="field">
+            <label htmlFor="team-pick">Team</label>
+            <select
+              id="team-pick"
+              className="input"
+              value={selected}
+              onChange={(e) => setSelected(e.target.value)}
+            >
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} — {t.role}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {detailError ? (
+            <p className="muted">Couldn't load the members: {detailError}</p>
+          ) : (
+            <div className="team-members">
+              {detail?.members.map((m) => (
+                <div className="team-member" key={m.userId}>
+                  <span className="ellipsis">{m.email}</span>
+                  <span className="badge">{m.role}</span>
+                  {mayRemove(detail?.role ?? "member", m.email) && (
+                    <button
+                      className="btn btn-ghost btn-danger"
+                      disabled={busy}
+                      onClick={() => setRemoving({ userId: m.userId, email: m.email })}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      <div className="field" style={{ marginTop: 12 }}>
+        <label htmlFor="team-name">New team</label>
+        <input
+          id="team-name"
+          className="input"
+          value={newName}
+          placeholder="Studio"
+          onChange={(e) => setNewName(e.target.value)}
+        />
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <button
+          className="btn btn-primary"
+          disabled={busy || !newName.trim()}
+          onClick={create}
+        >
+          Create team
+        </button>
+      </div>
+
+      {selected && (
+        <>
+          <div className="field" style={{ marginTop: 14 }}>
+            <label htmlFor="member-email">Add a member by email</label>
+            <input
+              id="member-email"
+              className="input"
+              type="email"
+              value={memberEmail}
+              placeholder="teammate@example.com"
+              onChange={(e) => setMemberEmail(e.target.value)}
+            />
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <button
+              className="btn"
+              disabled={busy || !memberEmail.trim()}
+              onClick={addMember}
+            >
+              Add member
+            </button>
+          </div>
+        </>
+      )}
+
+      {removing && (
+        <div className="overlay" onClick={() => setRemoving(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Remove {removing.email}?</h3>
+            <p className="muted">
+              They lose access to every device shared with them through this team, and
+              the grants do not come back if they are added again.
+            </p>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setRemoving(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => removeMember(removing.userId)}
+              >
+                Remove member
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

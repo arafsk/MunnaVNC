@@ -33,6 +33,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me", get(me))
         .merge(crate::mfa::routes())
         .merge(crate::teams::routes())
+        .merge(crate::devices::routes())
         .with_state(state)
 }
 
@@ -181,11 +182,7 @@ fn verify_password(password: &str, hash: &str) -> bool {
 
 /// Resolve the bearer token in `Authorization: Bearer <token>` to a user.
 pub(crate) async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or(ApiError::Unauthorized)?;
+    let token = bearer_token(headers).ok_or(ApiError::Unauthorized)?;
 
     let row = sqlx::query(
         "SELECT u.id, u.email

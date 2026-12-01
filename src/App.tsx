@@ -18,7 +18,11 @@ const NAV = [
 
 export default function App() {
   const [view, setView] = useState<View>("home");
-  const [active, setActive] = useState<{ device: Device; password?: string } | null>(null);
+  const [active, setActive] = useState<{
+    device: Device;
+    password?: string;
+    viewOnly?: boolean;
+  } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">(
@@ -140,6 +144,7 @@ export default function App() {
           <Session
             device={active.device}
             password={active.password}
+            viewOnly={active.viewOnly}
             onClose={() => setActive(null)}
           />
         ) : (
@@ -163,7 +168,12 @@ export default function App() {
             <div className="content">
               {view === "home" && <Home onGoDevices={() => setView("devices")} info={info} />}
               {view === "devices" && (
-                <Devices onConnect={(d, password) => setActive({ device: d, password })} />
+                <Devices
+                  onConnect={(d, password, viewOnly) =>
+                    setActive({ device: d, password, viewOnly })
+                  }
+                  onGoAccount={() => setView("account")}
+                />
               )}
               {view === "recordings" && <Recordings />}
               {view === "account" && <Account />}
