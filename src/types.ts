@@ -48,6 +48,12 @@ export interface CloudConfig {
   baseUrl: string;
 }
 
+export interface SessionOutcome {
+  user: CloudUser;
+  /** Set when the session is live but could not be saved to the keychain. */
+  warning?: string;
+}
+
 export interface LoginOutcome {
   mfaRequired: boolean;
   mfaToken?: string;

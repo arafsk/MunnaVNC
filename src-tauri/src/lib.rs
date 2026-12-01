@@ -272,6 +272,7 @@ pub fn run() {
             cloud::auth_login,
             cloud::auth_mfa_login,
             cloud::auth_me,
+            cloud::auth_refresh,
             cloud::auth_logout,
             vnc::vnc_connect,
             vnc::vnc_status,

@@ -28,6 +28,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/register", post(register))
         .route("/login", post(login))
+        .route("/refresh", post(refresh))
         .route("/logout", post(logout))
         .route("/me", get(me))
         .merge(crate::mfa::routes())
@@ -73,6 +74,13 @@ struct LoginResp {
 #[derive(Serialize)]
 struct ErrorResp {
     error: String,
+}
+
+/// Response to `POST /refresh`: the replacement token and the user it belongs to.
+#[derive(Serialize)]
+struct TokenResp {
+    token: String,
+    user: User,
 }
 
 pub(crate) enum ApiError {
@@ -123,18 +131,36 @@ pub(crate) fn hash_token(token: &str) -> String {
 
 pub(crate) const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-/// Mint a session token for `user_id` and persist its hash.
-pub(crate) async fn issue_session(pool: &SqlitePool, user_id: &str) -> Result<String, ApiError> {
-    let token = generate_token();
+/// Mint a session token for `user_id` with a fresh 30-day window.
+pub(crate) async fn issue_session<'e, E>(executor: E, user_id: &str) -> Result<String, ApiError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     let now = now_ms();
+    issue_session_with(executor, user_id, now, now + SESSION_TTL_MS).await
+}
+
+/// Mint a token with an explicit validity window. Rotation uses this to keep the
+/// session's original expiry: a renewed token is a new secret for the same
+/// session, not a fresh 30 days.
+pub(crate) async fn issue_session_with<'e, E>(
+    executor: E,
+    user_id: &str,
+    created_at: i64,
+    expires_at: i64,
+) -> Result<String, ApiError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let token = generate_token();
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
     )
     .bind(hash_token(&token))
     .bind(user_id)
-    .bind(now)
-    .bind(now + SESSION_TTL_MS)
-    .execute(pool)
+    .bind(created_at)
+    .bind(expires_at)
+    .execute(executor)
     .await
     .map_err(|_| ApiError::Internal)?;
     Ok(token)
@@ -181,7 +207,7 @@ pub(crate) async fn authenticate(state: &AppState, headers: &HeaderMap) -> Resul
     })
 }
 
-fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -278,6 +304,49 @@ async fn me(
     headers: HeaderMap,
 ) -> Result<Json<User>, ApiError> {
     Ok(Json(authenticate(&state, &headers).await?))
+}
+
+/// Exchange a valid session token for a fresh one. The old token is deleted in
+/// the same transaction, so rotation is single-use: two concurrent callers can
+/// never both come away with a live token, and a copied token dies at the first
+/// legitimate refresh.
+async fn refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<TokenResp>, ApiError> {
+    let user = authenticate(&state, &headers).await?;
+    let old = bearer_token(&headers).ok_or(ApiError::Unauthorized)?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+
+    // Read the current window before deleting: the replacement inherits it, so
+    // renewing does not extend the session's lifetime.
+    let row = sqlx::query("SELECT created_at, expires_at FROM sessions WHERE token_hash = ?")
+        .bind(hash_token(old))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    let Some(row) = row else {
+        return Err(ApiError::Unauthorized);
+    };
+    let created_at: i64 = row.get("created_at");
+    let expires_at: i64 = row.get("expires_at");
+
+    let deleted = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(hash_token(old))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    if deleted.rows_affected() == 0 {
+        // A concurrent refresh already spent this token. `tx` is dropped
+        // without commit, so the DELETE rolls back and nothing is left live.
+        return Err(ApiError::Unauthorized);
+    }
+
+    let token = issue_session_with(&mut *tx, &user.id, created_at, expires_at).await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+
+    Ok(Json(TokenResp { token, user }))
 }
 
 async fn logout(

@@ -170,6 +170,25 @@ impl Client {
         Ok((body.token, body.user))
     }
 
+    /// Exchange `token` for a fresh one. The old token is revoked server-side.
+    pub async fn refresh(&self, token: &str) -> Result<(String, User), CloudError> {
+        let resp = self
+            .http
+            .post(self.url("/refresh"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudError::Transport(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(Self::error_for(resp).await);
+        }
+        let body: SessionResp = resp
+            .json()
+            .await
+            .map_err(|e| CloudError::Rejected(format!("bad refresh response: {e}")))?;
+        Ok((body.token, body.user))
+    }
+
     /// The user behind `token`, or `None` if the token is no longer valid.
     pub async fn me(&self, token: &str) -> Result<Option<User>, CloudError> {
         let resp = self

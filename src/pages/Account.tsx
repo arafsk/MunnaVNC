@@ -90,7 +90,7 @@ export default function Account() {
     try {
       const outcome = await cloud.mfaLogin(mfaToken, code);
       setWarning(outcome.warning ?? null);
-      setUser(outcome.user ?? null);
+      setUser(outcome.user);
       setSessionError(null);
       setMfaToken(null);
       setCode("");
@@ -98,6 +98,25 @@ export default function Account() {
       setNotice("Signed in");
     } catch (e) {
       setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renew() {
+    setError(null);
+    setNotice(null);
+    setWarning(null);
+    setBusy(true);
+    try {
+      const outcome = await cloud.refresh();
+      setWarning(outcome.warning ?? null);
+      setUser(outcome.user);
+      setNotice("Session renewed — the previous token was revoked.");
+    } catch (e) {
+      setError(formatError(e));
+      // The session may have expired elsewhere; re-check before showing it.
+      await checkSession();
     } finally {
       setBusy(false);
     }
@@ -141,9 +160,18 @@ export default function Account() {
               <p style={{ marginTop: 0 }}>
                 Signed in as <strong>{user.email}</strong>
               </p>
-              <button className="btn" onClick={signOut} disabled={busy}>
-                Sign out
-              </button>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button className="btn" onClick={signOut} disabled={busy}>
+                  Sign out
+                </button>
+                <button className="btn" onClick={renew} disabled={busy}>
+                  Renew session
+                </button>
+              </div>
+              <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 10, marginBottom: 0 }}>
+                Renewing revokes the current token and issues a new one — use it
+                if the token may have leaked.
+              </p>
             </>
           ) : sessionError ? (
             <>

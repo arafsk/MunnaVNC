@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::cloud_client::{Client, LoginResult, User, normalize_base_url};
+use crate::cloud_client::{Client, CloudError, LoginResult, User, normalize_base_url};
 use crate::{data_dir, read_json, write_json};
 
 const KEYCHAIN_SERVICE: &str = "MunnaVNC";
@@ -154,6 +154,16 @@ pub struct LoginOutcome {
     pub warning: Option<String>,
 }
 
+/// Outcome of a command that always ends with a session: the MFA second step and
+/// token rotation. Unlike [`LoginOutcome`] there is no MFA branch to report.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionOutcome {
+    pub user: User,
+    /// Set when the session is live but could not be saved to the keychain.
+    pub warning: Option<String>,
+}
+
 fn config_file(app: &AppHandle) -> std::path::PathBuf {
     data_dir(app).join("cloud.json")
 }
@@ -241,16 +251,14 @@ pub async fn auth_mfa_login(
     state: State<'_, CloudState>,
     mfa_token: String,
     code: String,
-) -> Result<LoginOutcome, String> {
+) -> Result<SessionOutcome, String> {
     let (url, client) = target(&app)?;
     let (token, user) = client
         .mfa_login(&mfa_token, &code)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(LoginOutcome {
-        mfa_required: false,
-        mfa_token: None,
-        user: Some(user),
+    Ok(SessionOutcome {
+        user,
         warning: state.tokens.set(&url, &token).err(),
     })
 }
@@ -272,6 +280,31 @@ pub async fn auth_me(
             // report, since the token is known dead.
             let _ = state.tokens.clear(&url);
             Ok(None)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Rotate the session token: the server revokes the old one and returns a fresh
+/// one, which replaces the keychain entry.
+#[tauri::command]
+pub async fn auth_refresh(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<SessionOutcome, String> {
+    let (url, client) = target(&app)?;
+    let Some(token) = state.tokens.get(&url)? else {
+        return Err("not signed in".into());
+    };
+    match client.refresh(&token).await {
+        Ok((fresh, user)) => Ok(SessionOutcome {
+            user,
+            warning: state.tokens.set(&url, &fresh).err(),
+        }),
+        Err(CloudError::Unauthorized) => {
+            // The token was already rotated or revoked elsewhere.
+            let _ = state.tokens.clear(&url);
+            Err("session expired — sign in again".into())
         }
         Err(e) => Err(e.to_string()),
     }
