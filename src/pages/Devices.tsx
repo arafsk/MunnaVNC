@@ -148,6 +148,7 @@ export default function Devices({
       setError(formatError(e));
     }
   }
+
   async function probe(d: Device) {
     setBusy(d.id);
     setNotice(null);
