@@ -1,0 +1,59 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+          - platform: ubuntu-24.04
+          - platform: windows-latest
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+            libsoup-3.0-dev build-essential curl wget file \
+            libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev \
+            libclang-dev clang libgbm-dev libdrm-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-shm0-dev \
+            libxcb-randr0-dev libxcb-xfixes0-dev libxcb-composite0-dev \
+            libegl1-mesa-dev libgl1-mesa-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Typecheck frontend
+        run: npx tsc --noEmit
+
+      # rfb_live spawns python3 and writes to /tmp, so it is Unix-only.
+      - name: Rust tests (macOS + Linux)
+        if: matrix.platform != 'windows-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust unit tests (Windows)
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
