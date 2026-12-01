@@ -10,6 +10,14 @@ use tower::ServiceExt;
 mod common;
 use common::*;
 
+/// Seconds since the epoch, for ticket expiry.
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 async fn create_device(app: &Router, token: &str, name: &str) -> Value {
     let res = app
         .clone()
@@ -687,6 +695,223 @@ async fn an_old_database_with_a_broken_permission_still_migrates() {
             .unwrap()
             .get("permission");
     assert_eq!(permission, "view");
+}
+
+#[tokio::test]
+async fn the_owner_offers_a_relay_session_and_the_viewer_gets_the_other_half() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    let bob = signup(&app, "bob@example.com").await;
+    let org = create_org(&app, &alice, "Studio").await;
+    add_member(&app, &alice, &org, "bob@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+    share(&app, &alice, device_id, "bob@example.com", "view").await;
+
+    // The device side offers a session.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay"),
+            Some(&alice),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let offer = body_json(res).await;
+    assert_eq!(offer["side"], "device");
+    let channel = offer["channel"].as_str().unwrap().to_string();
+
+    // The viewer side gets the other half of the same channel.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let viewer = body_json(res).await;
+    assert_eq!(viewer["side"], "viewer");
+    assert_eq!(viewer["channel"], channel);
+
+    // Both tickets are signed with the relay key and name the same channel.
+    for (ticket, side) in [
+        (offer["ticket"].as_str().unwrap(), munnavnc_ticket::Side::Device),
+        (viewer["ticket"].as_str().unwrap(), munnavnc_ticket::Side::Viewer),
+    ] {
+        let payload =
+            munnavnc_ticket::verify(ticket, RELAY_KEY, now_seconds()).expect("valid ticket");
+        assert_eq!(payload.channel, channel);
+        assert_eq!(payload.side, side);
+        assert_eq!(payload.device, device_id);
+    }
+}
+
+#[tokio::test]
+async fn only_the_owner_or_a_grantee_gets_a_relay_ticket() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    let bob = signup(&app, "bob@example.com").await;
+    let carol = signup(&app, "carol@example.com").await;
+    let org = create_org(&app, &alice, "Studio").await;
+    add_member(&app, &alice, &org, "bob@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+    share(&app, &alice, device_id, "bob@example.com", "view").await;
+
+    app.clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay"),
+            Some(&alice),
+            None,
+        ))
+        .await
+        .unwrap();
+
+    // A viewer with a grant gets a ticket.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Someone outside the team does not.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&carol),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // And a viewer cannot offer a session on someone else's device.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_revoked_grant_ends_the_relay_ticket() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    let bob = signup(&app, "bob@example.com").await;
+    let org = create_org(&app, &alice, "Studio").await;
+    let bob_id = add_member(&app, &alice, &org, "bob@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+
+    app.clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay"),
+            Some(&alice),
+            None,
+        ))
+        .await
+        .unwrap();
+    share(&app, &alice, device_id, "bob@example.com", "view").await;
+
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // The grant goes away: so does the ticket.
+    remove_member(&app, &alice, &org, &bob_id).await;
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_viewer_ticket_needs_a_session_to_join() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    let bob = signup(&app, "bob@example.com").await;
+    let org = create_org(&app, &alice, "Studio").await;
+    add_member(&app, &alice, &org, "bob@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+    share(&app, &alice, device_id, "bob@example.com", "view").await;
+
+    // The device is not offering a session yet.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn each_offer_uses_a_fresh_channel() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+
+    let mut channels = Vec::new();
+    for _ in 0..2 {
+        let res = app
+            .clone()
+            .oneshot(req(
+                "POST",
+                &format!("/devices/{device_id}/relay"),
+                Some(&alice),
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        channels.push(body_json(res).await["channel"].as_str().unwrap().to_string());
+    }
+    // A channel is good for one session, so a new offer means a new channel.
+    assert_ne!(channels[0], channels[1]);
 }
 
 #[tokio::test]

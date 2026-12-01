@@ -7,6 +7,7 @@ edition = "2024"
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["json"] }
 getrandom = "0.2"
+munnavnc-ticket = { version = "0.1.0", path = "../ticket" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10"
@@ -18,5 +19,6 @@ tracing-subscriber = "0.3.23"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+munnavnc-ticket = { path = "../ticket" }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite"] }
 tower = { version = "0.5.3", features = ["util"] }
