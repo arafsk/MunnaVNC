@@ -1,0 +1,444 @@
+//! Tauri glue for the account client: config file, keychain-backed token, and
+//! the commands the frontend calls. Protocol logic lives in `cloud_client`.
+
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+
+use crate::cloud_client::{Client, LoginResult, User, normalize_base_url};
+use crate::{data_dir, read_json, write_json};
+
+const KEYCHAIN_SERVICE: &str = "MunnaVNC";
+const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
+
+// ---------- token storage ----------
+
+/// Where bearer tokens live. Abstracted so the caching logic is unit-tested
+/// without touching the OS keychain, which may prompt and is absent in CI.
+pub trait TokenStore: Send + Sync + 'static {
+    /// The token for `account`, or `None` when there is none.
+    fn load(&self, account: &str) -> Result<Option<String>, String>;
+    fn save(&self, account: &str, token: &str) -> Result<(), String>;
+    fn clear(&self, account: &str) -> Result<(), String>;
+}
+
+/// The real store: macOS Keychain, Windows Credential Manager, Secret Service.
+pub struct KeychainStore;
+
+impl KeychainStore {
+    fn entry(account: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, account)
+            .map_err(|e| format!("open the OS keychain: {e}"))
+    }
+}
+
+impl TokenStore for KeychainStore {
+    fn load(&self, account: &str) -> Result<Option<String>, String> {
+        match Self::entry(account)?.get_password() {
+            Ok(token) => Ok(Some(token)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(format!(
+                "read the saved session from the OS keychain: {e}"
+            )),
+        }
+    }
+
+    fn save(&self, account: &str, token: &str) -> Result<(), String> {
+        Self::entry(account)?
+            .set_password(token)
+            .map_err(|e| format!("save the session to the OS keychain: {e}"))
+    }
+
+    fn clear(&self, account: &str) -> Result<(), String> {
+        match Self::entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!(
+                "remove the saved session from the OS keychain: {e}"
+            )),
+        }
+    }
+}
+
+/// Shared stores (the tests use this to inspect call counts after moving the
+/// store into a cache).
+impl<T: TokenStore + ?Sized> TokenStore for std::sync::Arc<T> {
+    fn load(&self, account: &str) -> Result<Option<String>, String> {
+        (**self).load(account)
+    }
+
+    fn save(&self, account: &str, token: &str) -> Result<(), String> {
+        (**self).save(account, token)
+    }
+
+    fn clear(&self, account: &str) -> Result<(), String> {
+        (**self).clear(account)
+    }
+}
+
+/// Token cache keyed by backend URL, so pointing the app at another server
+/// never reuses the previous server's session. A keychain failure is reported
+/// as an error and deliberately not cached: a locked keychain must not look
+/// like "signed out" for the rest of the process.
+pub struct TokenCache<S: TokenStore> {
+    store: S,
+    cached: Mutex<Option<(String, Option<String>)>>,
+}
+
+impl<S: TokenStore> TokenCache<S> {
+    pub fn new(store: S) -> Self {
+        Self {
+            store,
+            cached: Mutex::new(None),
+        }
+    }
+
+    fn cached(&self) -> std::sync::MutexGuard<'_, Option<(String, Option<String>)>> {
+        self.cached.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The token for `url`, or `None` when the keychain holds none.
+    pub fn get(&self, url: &str) -> Result<Option<String>, String> {
+        if let Some((cached_url, token)) = self.cached().as_ref()
+            && cached_url == url
+        {
+            return Ok(token.clone());
+        }
+        let token = self.store.load(url)?;
+        *self.cached() = Some((url.to_string(), token.clone()));
+        Ok(token)
+    }
+
+    /// Persist `token` for `url`. If the keychain refuses the write, the token
+    /// is still kept in memory for this run and the error is returned so the
+    /// caller can warn instead of discarding a live session.
+    pub fn set(&self, url: &str, token: &str) -> Result<(), String> {
+        *self.cached() = Some((url.to_string(), Some(token.to_string())));
+        self.store.save(url, token)
+    }
+
+    /// Drop the token for `url` from memory and the keychain.
+    pub fn clear(&self, url: &str) -> Result<(), String> {
+        *self.cached() = Some((url.to_string(), None));
+        self.store.clear(url)
+    }
+}
+
+/// App-wide account state. The token is cached in memory but the source of
+/// truth is the OS keychain, so it survives restarts.
+pub struct CloudState {
+    tokens: TokenCache<KeychainStore>,
+}
+
+impl Default for CloudState {
+    fn default() -> Self {
+        Self {
+            tokens: TokenCache::new(KeychainStore),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudConfig {
+    pub base_url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginOutcome {
+    pub mfa_required: bool,
+    pub mfa_token: Option<String>,
+    pub user: Option<User>,
+    /// Set when the session is live but could not be saved to the keychain.
+    pub warning: Option<String>,
+}
+
+fn config_file(app: &AppHandle) -> std::path::PathBuf {
+    data_dir(app).join("cloud.json")
+}
+
+/// The candidate base URL: `MUNNAVNC_API_URL` wins, then `cloud.json`, then the
+/// local default. Validation and slash-trimming happen in [`target`], so a
+/// hand-edited bad value is reported when it is used and can still be corrected
+/// from the Account page.
+fn effective_base_url(app: &AppHandle) -> String {
+    if let Ok(url) = std::env::var("MUNNAVNC_API_URL") {
+        let url = url.trim();
+        if !url.is_empty() {
+            return url.to_string();
+        }
+    }
+    let configured = read_json::<CloudConfig>(&config_file(app)).base_url;
+    if configured.trim().is_empty() {
+        DEFAULT_BASE_URL.to_string()
+    } else {
+        configured.trim().to_string()
+    }
+}
+
+/// The normalised backend URL (also the keychain account) plus a client for it.
+fn target(app: &AppHandle) -> Result<(String, Client), String> {
+    let url = normalize_base_url(&effective_base_url(app)).map_err(|e| e.to_string())?;
+    let client = Client::new(&url).map_err(|e| e.to_string())?;
+    Ok((url, client))
+}
+
+// ---------- commands ----------
+
+#[tauri::command]
+pub fn cloud_config(app: AppHandle) -> CloudConfig {
+    CloudConfig {
+        base_url: effective_base_url(&app),
+    }
+}
+
+#[tauri::command]
+pub fn cloud_set_base_url(app: AppHandle, base_url: String) -> Result<CloudConfig, String> {
+    let normalized = normalize_base_url(&base_url).map_err(|e| e.to_string())?;
+    write_json(
+        &config_file(&app),
+        &CloudConfig {
+            base_url: normalized.clone(),
+        },
+    )?;
+    Ok(CloudConfig {
+        base_url: normalized,
+    })
+}
+
+#[tauri::command]
+pub async fn auth_login(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    email: String,
+    password: String,
+) -> Result<LoginOutcome, String> {
+    let (url, client) = target(&app)?;
+    match client
+        .login(&email, &password)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        LoginResult::Mfa { mfa_token } => Ok(LoginOutcome {
+            mfa_required: true,
+            mfa_token: Some(mfa_token),
+            user: None,
+            warning: None,
+        }),
+        LoginResult::Session { token, user } => Ok(LoginOutcome {
+            mfa_required: false,
+            mfa_token: None,
+            user: Some(user),
+            warning: state.tokens.set(&url, &token).err(),
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn auth_mfa_login(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    mfa_token: String,
+    code: String,
+) -> Result<LoginOutcome, String> {
+    let (url, client) = target(&app)?;
+    let (token, user) = client
+        .mfa_login(&mfa_token, &code)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(LoginOutcome {
+        mfa_required: false,
+        mfa_token: None,
+        user: Some(user),
+        warning: state.tokens.set(&url, &token).err(),
+    })
+}
+
+#[tauri::command]
+pub async fn auth_me(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<Option<User>, String> {
+    let (url, client) = target(&app)?;
+    let Some(token) = state.tokens.get(&url)? else {
+        return Ok(None);
+    };
+    match client.me(&token).await {
+        Ok(Some(user)) => Ok(Some(user)),
+        Ok(None) => {
+            // The token expired or was revoked server-side. The in-memory cache
+            // is already cleared; a keychain failure here has nothing left to
+            // report, since the token is known dead.
+            let _ = state.tokens.clear(&url);
+            Ok(None)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn auth_logout(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+) -> Result<(), String> {
+    let url = normalize_base_url(&effective_base_url(&app)).map_err(|e| e.to_string())?;
+    if let Ok(Some(token)) = state.tokens.get(&url)
+        && let Ok(client) = Client::new(&url)
+    {
+        // Best effort: the local token is cleared even if the server is down.
+        let _ = client.logout(&token).await;
+    }
+    state.tokens.clear(&url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// In-memory stand-in for the OS keychain.
+    #[derive(Default)]
+    struct MemoryStore {
+        tokens: Mutex<HashMap<String, String>>,
+        loads: AtomicUsize,
+        fail: Mutex<Option<&'static str>>,
+    }
+
+    impl MemoryStore {
+        fn failing(message: &'static str) -> Self {
+            Self {
+                fail: Mutex::new(Some(message)),
+                ..Self::default()
+            }
+        }
+
+        fn recover(&self) {
+            *self.fail.lock().unwrap() = None;
+        }
+    }
+
+    impl TokenStore for MemoryStore {
+        fn load(&self, account: &str) -> Result<Option<String>, String> {
+            self.loads.fetch_add(1, Ordering::SeqCst);
+            if let Some(message) = *self.fail.lock().unwrap() {
+                return Err(message.into());
+            }
+            Ok(self.tokens.lock().unwrap().get(account).cloned())
+        }
+
+        fn save(&self, account: &str, token: &str) -> Result<(), String> {
+            if let Some(message) = *self.fail.lock().unwrap() {
+                return Err(message.into());
+            }
+            self.tokens
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), token.to_string());
+            Ok(())
+        }
+
+        fn clear(&self, account: &str) -> Result<(), String> {
+            if let Some(message) = *self.fail.lock().unwrap() {
+                return Err(message.into());
+            }
+            self.tokens.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    const URL: &str = "http://127.0.0.1:8080";
+
+    #[test]
+    fn token_survives_a_restart() {
+        let store = Arc::new(MemoryStore::default());
+        TokenCache::new(store.clone()).set(URL, "t1").unwrap();
+        // A new cache over the same store is what a restart looks like.
+        assert_eq!(TokenCache::new(store).get(URL).unwrap().as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn absent_token_is_none_not_an_error() {
+        let cache = TokenCache::new(Arc::new(MemoryStore::default()));
+        assert_eq!(cache.get(URL).unwrap(), None);
+    }
+
+    #[test]
+    fn loads_are_cached() {
+        let store = Arc::new(MemoryStore::default());
+        let cache = TokenCache::new(store.clone());
+        cache.get(URL).unwrap();
+        cache.get(URL).unwrap();
+        assert_eq!(store.loads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn keychain_failure_is_not_cached_as_signed_out() {
+        let store = Arc::new(MemoryStore::failing("keychain is locked"));
+        let cache = TokenCache::new(store.clone());
+        assert!(cache.get(URL).is_err());
+
+        // Once the keychain is usable again the real token must reappear.
+        store.recover();
+        cache.set(URL, "t1").unwrap();
+        assert_eq!(cache.get(URL).unwrap().as_deref(), Some("t1"));
+        assert_eq!(store.loads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn tokens_are_scoped_to_the_server_url() {
+        let cache = TokenCache::new(Arc::new(MemoryStore::default()));
+        cache.set("http://a.example", "token-a").unwrap();
+        assert_eq!(cache.get("http://b.example").unwrap(), None);
+        assert_eq!(
+            cache.get("http://a.example").unwrap().as_deref(),
+            Some("token-a")
+        );
+    }
+
+    #[test]
+    fn save_failure_keeps_the_session_for_this_run() {
+        let cache = TokenCache::new(Arc::new(MemoryStore::failing("keychain is locked")));
+        assert!(cache.set(URL, "t1").is_err());
+        // The login still works for this run; the caller warns about restarts.
+        assert_eq!(cache.get(URL).unwrap().as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn clear_removes_the_token_everywhere() {
+        let store = Arc::new(MemoryStore::default());
+        let cache = TokenCache::new(store.clone());
+        cache.set(URL, "t1").unwrap();
+        cache.clear(URL).unwrap();
+        assert_eq!(cache.get(URL).unwrap(), None);
+        assert_eq!(TokenCache::new(store).get(URL).unwrap(), None);
+    }
+
+    #[test]
+    fn clear_failure_is_reported() {
+        let store = Arc::new(MemoryStore::default());
+        let cache = TokenCache::new(store.clone());
+        cache.set(URL, "t1").unwrap();
+        *store.fail.lock().unwrap() = Some("keychain is locked");
+        assert!(cache.clear(URL).is_err());
+        // The in-memory cache is still cleared, so the UI can sign out.
+        assert_eq!(cache.get(URL).unwrap(), None);
+    }
+
+    /// Touches the real OS keychain, which can prompt, so it is opt-in:
+    /// `cargo test --lib keychain_round_trip -- --ignored --nocapture`
+    #[test]
+    #[ignore = "uses the real OS keychain; run manually"]
+    fn keychain_round_trip() {
+        let account = "munna-test-round-trip";
+        let store = KeychainStore;
+        store.clear(account).unwrap();
+        assert_eq!(store.load(account).unwrap(), None);
+        store.save(account, "secret-token").unwrap();
+        assert_eq!(store.load(account).unwrap().as_deref(), Some("secret-token"));
+        store.clear(account).unwrap();
+        assert_eq!(store.load(account).unwrap(), None);
+    }
+}

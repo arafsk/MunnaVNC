@@ -1,3 +1,5 @@
+pub mod cloud;
+pub mod cloud_client;
 pub mod control;
 pub mod recording;
 pub mod rfb;
@@ -95,14 +97,14 @@ pub(crate) fn data_dir(app: &AppHandle) -> PathBuf {    let dir = app
     dir
 }
 
-fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let body = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     fs::write(path, body).map_err(|e| format!("write {}: {e}", path.display()))
 }
@@ -252,6 +254,7 @@ pub fn run() {
         .manage(vnc::Sessions::default())
         .manage(vnc::RecordingStore::default())
         .manage(server::ServerCtl::default())
+        .manage(cloud::CloudState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             list_devices,
@@ -264,6 +267,12 @@ pub fn run() {
             autoconnect_target,
             autoserve_target,
             debug_log,
+            cloud::cloud_config,
+            cloud::cloud_set_base_url,
+            cloud::auth_login,
+            cloud::auth_mfa_login,
+            cloud::auth_me,
+            cloud::auth_logout,
             vnc::vnc_connect,
             vnc::vnc_status,
             vnc::vnc_frame,

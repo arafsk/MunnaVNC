@@ -37,4 +37,21 @@ export interface AppInfo {
   engine: string;
 }
 
-export type View = "home" | "devices" | "settings" | "recordings";
+export type View = "home" | "devices" | "recordings" | "settings" | "account";
+
+export interface CloudUser {
+  id: string;
+  email: string;
+}
+
+export interface CloudConfig {
+  baseUrl: string;
+}
+
+export interface LoginOutcome {
+  mfaRequired: boolean;
+  mfaToken?: string;
+  user?: CloudUser;
+  /** Set when the session is live but could not be saved to the keychain. */
+  warning?: string;
+}

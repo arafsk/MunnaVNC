@@ -17,7 +17,8 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
-| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps) | ✅ **M4 slice, 20 tests** |
+| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps) | ✅ **M4 slice, 20 backend tests** |
+| **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, configurable server URL | ✅ **M4 slice, Account page + client probe** |
 | Teams client UI, relay, E2E | ⏳ M4 |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
@@ -27,15 +28,21 @@ by host and port, not by stored device id alone.
 
 ```
 src-tauri/            Rust core (Tauri 2)
-  src/lib.rs          commands: app_info, devices CRUD, probe, settings
-  src/main.rs
+  src/rfb.rs          framebuffer engine (blit/clip, CopyRect, resize)
+  src/vnc.rs          viewer commands + session registry
+  src/rfb_server.rs   RFB 3.8 server (capture + input injection)
+  src/control.rs      chat + file-transfer channel (rfb_port + 1)
+  src/recording.rs    replayable .mvncrec recorder
+  src/cloud_client.rs account HTTP client (Tauri-free, testable)
+  src/cloud.rs        keychain token + account commands
+  src/lib.rs          devices/settings/app wiring
+backend/              munnavnc-server (axum + SQLite account service)
 src/                  React 19 + TS UI
-  app/App.tsx         shell, nav, theme
-  pages/              Home, Devices, Settings
-  lib/api.ts          typed IPC wrappers
-  styles.css          design tokens (dark/light), layout, components
+  App.tsx             shell, nav, theme
+  pages/              Home, Devices, Recordings, Account, Settings
+  lib/                typed IPC wrappers (api, vnc, cloud)
 docker/               Linux build container
-.github/workflows/    cross-platform CI matrix
+.github/workflows/    CI: test.yml (push/PR) + build.yml (release tags)
 ```
 
 ## Build
@@ -62,6 +69,34 @@ docker rm mvnc
 
 CI (`.github/workflows/build.yml`) builds macOS (arm64 + x64), Linux and Windows
 on every `v*` tag.
+
+## Accounts
+
+The self-hosted backend lives in `backend/` (see `backend/README.md`). Run it, then
+point the app at it:
+
+```bash
+cd backend && cargo run            # http://0.0.0.0:8080, SQLite at ./munnavnc.db
+MUNNAVNC_API_URL=http://127.0.0.1:8080 npm run tauri dev
+```
+
+Open **Account**, set the backend URL, and sign in. The session token is stored in
+the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret
+Service), so it survives restarts; the app checks `/me` when the page opens.
+
+Sessions are keyed by backend URL, so pointing the app at another server starts
+signed out instead of reusing the previous server's token. The token never enters
+the webview: every authenticated call is made in Rust (`cloud_client.rs`), and
+`src/lib/cloud.ts` is only the typed IPC surface. If the keychain refuses a read
+or write, the app says so instead of pretending you are signed out — a failed
+save keeps the session for the current run and warns that a restart will need a
+new sign-in.
+
+The OS keychain round-trip is opt-in in tests because it can prompt:
+
+```bash
+cd src-tauri && cargo test --lib keychain_round_trip -- --ignored
+```
 
 ## Design notes
 
