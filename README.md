@@ -1,2 +1,77 @@
 # MunnaVNC
-MunnaVNC is a Standalone Remote Desktop Application Which Provide Both VNC Server and VNC Client.
+
+MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide Both VNC Server and VNC Client Connection Build on Tauri 2 (Rust core + React/TypeScript UI).
+
+**Status: M0 (shell) + M1 (RFB viewer) + M2 (RFB server) complete; Linux build verified.**
+
+## What works today
+
+| Capability | State |
+|---|---|
+| Sidebar shell: Home / Devices / Settings, collapsible, dark + light themes | ✅ live |
+| Device list: add / edit / remove, search, status filter, grid ⇄ list | ✅ live, persisted to `devices.json` in the OS app-data dir |
+| Reachability probing | ✅ real TCP connect (1.5 s timeout) — status is measured, never faked |
+| Settings: outbound (scaling, colour level, view-only, clipboard) + inbound (mode, approval, view-only clients) | ✅ live, persisted to `settings.json` |
+| **RFB viewer engine**: handshake, Raw/CopyRect/DesktopSize decode, RGBA framebuffer, mouse + wheel + keyboard forwarding, clipboard passthrough, live resize, disconnect | ✅ **M1, tested end-to-end** |
+| **RFB server**: RFB 3.8 handshake, None + VNC-password auth (DES), Raw encoding, pointer/keyboard injection, view-only permission, loopback-bound listener | ✅ **M2, loopback-tested** |
+| **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
+| File transfer, chat, recording, audio, annotations | ⏳ recording + audio remain |
+| Teams, relay, E2E, MFA | ⏳ M4 |
+
+`connect_device` deliberately returns an error explaining that the engine is M1 —
+this build does not pretend to stream a screen it cannot stream.
+
+## Layout
+
+```
+src-tauri/            Rust core (Tauri 2)
+  src/lib.rs          commands: app_info, devices CRUD, probe, settings
+  src/main.rs
+src/                  React 19 + TS UI
+  app/App.tsx         shell, nav, theme
+  pages/              Home, Devices, Settings
+  lib/api.ts          typed IPC wrappers
+  styles.css          design tokens (dark/light), layout, components
+docker/               Linux build container
+.github/workflows/    cross-platform CI matrix
+```
+
+## Build
+
+**macOS** (needs Rust + Node + CLT):
+
+```bash
+npm install
+npm run tauri dev        # dev window
+npm run tauri build      # .app / .dmg (bundle needs signing for distribution)
+```
+
+**Linux** (no Linux host required — builds .deb + .AppImage in a container):
+
+```bash
+docker build -f docker/linux-build.Dockerfile -t munnavnc-linux .
+docker create --name mvnc munnavnc-linux
+docker cp mvnc:/app/src-tauri/target/release/bundle/deb ./bundle/deb
+docker cp mvnc:/app/src-tauri/target/release/bundle/appimage ./bundle/appimage
+docker rm mvnc
+```
+
+**Windows:** `npm run tauri build` on Windows, or the CI workflow.
+
+CI (`.github/workflows/build.yml`) builds macOS (arm64 + x64), Linux and Windows
+on every `v*` tag.
+
+## Design notes
+
+- **Honest UI.** No simulated devices, no fake "online" dots, no placeholder
+  screens pretending to be a session.
+- **Portable by construction.** No platform-specific Rust in M0; capture/input
+  backends (`xcap`, `enigo`) enter at M2 behind traits so Windows/macOS/Linux
+  differ only in backend choice.
+- **Storage** is plain JSON under the Tauri app-data directory; moving to SQLite
+  is a drop-in change behind the same command surface.
+
+## Trademark note
+
+MunnaVNC is an independent project. VNC® and RealVNC® are trademarks of RealVNC
+Limited; this project is not affiliated with or endorsed by them.
