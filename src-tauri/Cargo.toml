@@ -2,7 +2,9 @@
 name = "munnavnc"
 version = "0.1.0"
 description = "MunnaVNC — cross-platform VNC client and server"
-authors = ["you"]
+authors = ["MunnaVNC contributors"]
+license = "MIT"
+repository = "https://github.com/arafsk/MunnaVNC"
 edition = "2024"
 
 [lib]
@@ -19,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 vnc-rs = { version = "0.6", default-features = false }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 xcap = { version = "0.9", default-features = false }
 enigo = "0.6"
 des = "0.8"
@@ -35,6 +39,13 @@ keyring = { version = "3", default-features = false, features = ["windows-native
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+
+[dev-dependencies]
+# The real relay service and the real account backend, so the transport can
+# be tested against them rather than against a stand-in.
+munnavnc-relay = { path = "../relay" }
+munnavnc-server = { path = "../backend" }
+axum = { version = "0.8.9", features = ["ws"] }
 
 [profile.release]
 codegen-units = 1

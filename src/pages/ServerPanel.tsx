@@ -1,16 +1,35 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { CloudDevice } from "../types";
+import { cloud } from "../lib/cloud";
 
 export interface ServerStatus {
   running: boolean;
   port: number;
   clients: number;
   lastError: string | null;
+  /** How the machine is reachable: `tcp` or `relay`. */
+  mode: string;
+  /** The relay channel currently on offer, when sharing over the relay. */
+  relayChannel: string | null;
 }
 
 const svc = {
   start: (port: number, password: string | null, viewOnly: boolean, testPattern: boolean) =>
     invoke<ServerStatus>("server_start", { port, password, viewOnly, testPattern }),
+  /** Share this machine through the relay, as the given account device. */
+  startRelay: (
+    deviceId: string,
+    password: string | null,
+    viewOnly: boolean,
+    testPattern: boolean,
+  ) =>
+    invoke<ServerStatus>("server_start_relay", {
+      deviceId,
+      password,
+      viewOnly,
+      testPattern,
+    }),
   stop: () => invoke<ServerStatus>("server_stop"),
   status: () => invoke<ServerStatus>("server_status"),
 };
@@ -26,6 +45,12 @@ export default function ServerPanel() {
   const [chat, setChat] = useState<Array<{ from: string; text: string; ts: number }>>([]);
   const [downloads, setDownloads] = useState<string[]>([]);
 
+  // --- sharing through the relay ---
+  /** The devices this account owns; one of them is "this machine". */
+  const [owned, setOwned] = useState<CloudDevice[]>([]);
+  const [shareAs, setShareAs] = useState("");
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+
   useEffect(() => {
     svc.status().then(setStatus).catch(() => {});
     const id = setInterval(() => {
@@ -36,11 +61,42 @@ export default function ServerPanel() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    cloud
+      .listDevices()
+      .then((list) => {
+        if (!list) {
+          setSignedIn(false);
+          setOwned([]);
+          return;
+        }
+        setSignedIn(true);
+        const mine = list.filter((d) => d.role === "owner");
+        setOwned(mine);
+        setShareAs((cur) => cur || (mine[0]?.id ?? ""));
+      })
+      .catch(() => {
+        // A failed fetch never empties the list; the error shows in the panel.
+      });
+  }, []);
+
   async function start() {
     setBusy(true);
     setError(null);
     try {
       setStatus(await svc.start(port, password || null, viewOnly, testPattern));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startRelay() {
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await svc.startRelay(shareAs, password || null, viewOnly, testPattern));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -61,6 +117,7 @@ export default function ServerPanel() {
   }
 
   const running = status?.running ?? false;
+  const overRelay = status?.mode === "relay";
 
   return (
     <section className="panel">
@@ -130,7 +187,9 @@ export default function ServerPanel() {
       {status && (
         <p style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
           {running
-            ? `Listening on port ${status.port} · ${status.clients} client(s)`
+            ? overRelay
+              ? `Shared through the relay${status.relayChannel ? ` · channel ${status.relayChannel.slice(0, 8)}…` : ""} · ${status.clients} client(s)`
+              : `Listening on port ${status.port} · ${status.clients} client(s)`
             : "Not listening"}
           {status.lastError ? ` · last error: ${status.lastError}` : ""}
         </p>
@@ -174,6 +233,73 @@ export default function ServerPanel() {
           <button className="btn btn-primary" disabled={busy} onClick={start}>
             Start server
           </button>
+        )}
+      </div>
+
+      <div
+        style={{
+          marginTop: 18,
+          paddingTop: 14,
+          borderTop: "1px solid var(--line)",
+        }}
+      >
+        <h2 style={{ marginTop: 0 }}>Share this machine</h2>
+        <p style={{ marginTop: 0, color: "var(--muted)", fontSize: 13 }}>
+          Reachability is not the point here: the machine dials out to the relay and
+          so does the viewer, so neither side needs an open port. Your teammate picks
+          this machine from their device list.
+        </p>
+
+        {signedIn === false && (
+          <p style={{ fontSize: 12, color: "var(--muted)" }}>
+            Sign in on the Account page to share this machine.
+          </p>
+        )}
+
+        {signedIn && owned.length === 0 && (
+          <p style={{ fontSize: 12, color: "var(--muted)" }}>
+            You have no devices in your account yet. Add one on the Devices page —
+            it is the name your teammate sees.
+          </p>
+        )}
+
+        {owned.length > 0 && (
+          <>
+            <div className="settings-row">
+              <div>
+                <div className="label">This machine is</div>
+                <div className="hint">The account device your teammates connect to</div>
+              </div>
+              <select
+                className="input"
+                style={{ width: 200 }}
+                value={shareAs}
+                disabled={running}
+                onChange={(e) => setShareAs(e.target.value)}
+              >
+                {owned.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                className="btn btn-primary"
+                disabled={busy || running || !shareAs}
+                onClick={startRelay}
+              >
+                {overRelay ? "Shared through the relay" : "Share through the relay"}
+              </button>
+              {running && (
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                  Stop the server first.
+                </span>
+              )}
+            </div>
+          </>
         )}
       </div>
     </section>

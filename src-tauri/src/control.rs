@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 pub const TYPE_JSON: u8 = 1;
 pub const TYPE_CHUNK: u8 = 2;
@@ -48,7 +48,17 @@ pub fn now_ms() -> u64 {
 
 // ---------- framing ----------
 
-pub async fn write_json(stream: &mut TcpStream, msg: &CtrlMsg) -> Result<(), String> {
+/// The control stream: bytes in, bytes out.
+///
+/// It is a TCP socket today and a relay channel over the relay, so every
+/// function that touches it is generic over the stream.
+pub trait ControlStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> ControlStream for T {}
+
+/// The stream itself, boxed so one type covers both transports.
+pub type ControlBox = Box<dyn ControlStream>;
+
+pub async fn write_json<S: AsyncWrite + Unpin>(stream: &mut S, msg: &CtrlMsg) -> Result<(), String> {
     let body = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
     let mut frame = Vec::with_capacity(body.len() + 5);
     frame.extend_from_slice(&((body.len() + 1) as u32).to_be_bytes());
@@ -57,8 +67,8 @@ pub async fn write_json(stream: &mut TcpStream, msg: &CtrlMsg) -> Result<(), Str
     stream.write_all(&frame).await.map_err(|e| e.to_string())
 }
 
-pub async fn write_chunk(
-    stream: &mut TcpStream,
+pub async fn write_chunk<S: AsyncWrite + Unpin>(
+    stream: &mut S,
     file_id: u32,
     offset: u64,
     data: &[u8],
@@ -77,7 +87,7 @@ pub enum Incoming {
     Chunk { file_id: u32, offset: u64, data: Vec<u8> },
 }
 
-pub async fn read_frame(stream: &mut TcpStream) -> Result<Incoming, String> {
+pub async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Incoming, String> {
     let mut len_buf = [0u8; 4];
     stream
         .read_exact(&mut len_buf)
@@ -141,8 +151,8 @@ impl ControlInbox {
 }
 
 /// Serve one control connection: chat in, files written to `dir`.
-pub async fn serve_control(
-    mut stream: TcpStream,
+pub async fn serve_control<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
     inbox: Arc<ControlInbox>,
     downloads_dir: PathBuf,
     peer: String,
@@ -271,7 +281,8 @@ where
 // ---------- sending side ----------
 
 pub struct ControlClient {
-    pub stream: TcpStream,
+    /// The control stream: a TCP socket, or a relay channel.
+    pub stream: ControlBox,
 }
 
 impl ControlClient {
@@ -279,7 +290,14 @@ impl ControlClient {
         let stream = tokio::net::TcpStream::connect((host, control_port))
             .await
             .map_err(|e| format!("control connect {host}:{control_port}: {e}"))?;
-        Ok(Self { stream })
+        Ok(Self {
+            stream: Box::new(stream),
+        })
+    }
+
+    /// Use an already-open stream — a relay channel, for instance.
+    pub fn from_stream(stream: ControlBox) -> Self {
+        Self { stream }
     }
 
     pub async fn chat(&mut self, text: &str) -> Result<(), String> {

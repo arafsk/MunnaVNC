@@ -2,6 +2,7 @@ pub mod cloud;
 pub mod cloud_client;
 pub mod control;
 pub mod recording;
+pub mod relay;
 pub mod rfb;
 pub mod rfb_server;
 mod server;
@@ -126,7 +127,7 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         platform: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        engine: "rfb-core (M0 shell — viewer engine lands in M1)".into(),
+        engine: "rfb-core (RFB 3.8 viewer + server, MunnaVNC relay)".into(),
     }
 }
 
@@ -269,6 +270,7 @@ pub fn run() {
             debug_log,
             cloud::cloud_config,
             cloud::cloud_set_base_url,
+            cloud::cloud_set_relay_url,
             cloud::auth_login,
             cloud::auth_mfa_login,
             cloud::auth_me,
@@ -282,12 +284,15 @@ pub fn run() {
             cloud::cloud_device_shares,
             cloud::cloud_device_update_share,
             cloud::cloud_device_revoke_share,
+            cloud::cloud_relay_offer,
+            cloud::cloud_relay_ticket,
             cloud::cloud_teams,
             cloud::cloud_team_create,
             cloud::cloud_team_detail,
             cloud::cloud_team_add_member,
             cloud::cloud_team_remove_member,
             vnc::vnc_connect,
+            vnc::vnc_connect_relay,
             vnc::vnc_status,
             vnc::vnc_frame,
             vnc::vnc_input,
@@ -302,6 +307,7 @@ pub fn run() {
             vnc::file_send,
             vnc::file_send_path,
             server::server_start,
+            server::server_start_relay,
             server::server_stop,
             server::server_status,
             server::chat_history,

@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::cloud_client::{
-    Client, CloudDevice, CloudError, DeviceShare, LoginResult, Team, TeamDetail, TeamMember, User,
-    normalize_base_url,
+    Client, CloudDevice, CloudError, DeviceShare, LoginResult, RelaySession, Team, TeamDetail,
+    TeamMember, User, normalize_base_url,
 };
+use crate::relay::{DEFAULT_RELAY_URL, normalize_relay_url};
 use crate::{data_dir, read_json, write_json};
 
 const KEYCHAIN_SERVICE: &str = "MunnaVNC";
@@ -147,10 +148,29 @@ impl Default for CloudState {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudConfig {
+    /// The account backend.
+    #[serde(default)]
     pub base_url: String,
+    /// The relay that pairs the two ends of a session.
+    #[serde(default = "default_relay_url")]
+    pub relay_url: String,
+}
+
+/// The relay the app talks to when nothing says otherwise.
+fn default_relay_url() -> String {
+    DEFAULT_RELAY_URL.to_string()
+}
+
+impl Default for CloudConfig {
+    fn default() -> Self {
+        Self {
+            base_url: String::new(),
+            relay_url: default_relay_url(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -196,6 +216,23 @@ fn effective_base_url(app: &AppHandle) -> String {
     }
 }
 
+/// The candidate relay URL: `MUNNAVNC_RELAY_URL` wins, then `cloud.json`, then
+/// the local default. The relay is configuration, like the backend URL.
+fn effective_relay_url(app: &AppHandle) -> String {
+    if let Ok(url) = std::env::var("MUNNAVNC_RELAY_URL") {
+        let url = url.trim();
+        if !url.is_empty() {
+            return url.to_string();
+        }
+    }
+    let configured = read_json::<CloudConfig>(&config_file(app)).relay_url;
+    if configured.trim().is_empty() {
+        DEFAULT_RELAY_URL.to_string()
+    } else {
+        configured.trim().to_string()
+    }
+}
+
 /// The normalised backend URL (also the keychain account) plus a client for it.
 fn target(app: &AppHandle) -> Result<(String, Client), String> {
     let url = normalize_base_url(&effective_base_url(app)).map_err(|e| e.to_string())?;
@@ -209,20 +246,33 @@ fn target(app: &AppHandle) -> Result<(String, Client), String> {
 pub fn cloud_config(app: AppHandle) -> CloudConfig {
     CloudConfig {
         base_url: effective_base_url(&app),
+        relay_url: effective_relay_url(&app),
     }
 }
 
 #[tauri::command]
 pub fn cloud_set_base_url(app: AppHandle, base_url: String) -> Result<CloudConfig, String> {
     let normalized = normalize_base_url(&base_url).map_err(|e| e.to_string())?;
-    write_json(
-        &config_file(&app),
-        &CloudConfig {
-            base_url: normalized.clone(),
-        },
-    )?;
+    // Keep the relay URL: it is its own setting.
+    let mut config = read_json::<CloudConfig>(&config_file(&app));
+    config.base_url = normalized;
+    write_json(&config_file(&app), &config)?;
     Ok(CloudConfig {
-        base_url: normalized,
+        base_url: effective_base_url(&app),
+        relay_url: effective_relay_url(&app),
+    })
+}
+
+/// Point the app at a relay.
+#[tauri::command]
+pub fn cloud_set_relay_url(app: AppHandle, relay_url: String) -> Result<CloudConfig, String> {
+    let normalized = normalize_relay_url(&relay_url)?;
+    let mut config = read_json::<CloudConfig>(&config_file(&app));
+    config.relay_url = normalized;
+    write_json(&config_file(&app), &config)?;
+    Ok(CloudConfig {
+        base_url: effective_base_url(&app),
+        relay_url: effective_relay_url(&app),
     })
 }
 
@@ -484,8 +534,75 @@ pub async fn cloud_device_revoke_share(
         .map_err(|e| device_error(&url, &state.tokens, e))
 }
 
-// ---------- teams ----------
+// ---------- relay pairing ----------
 
+/// The relay this app talks to, validated.
+///
+/// The relay URL is configuration, so a hand-edited bad value is reported
+/// when it is used and can still be corrected from the Account page.
+pub(crate) fn relay_url(app: &AppHandle) -> Result<String, String> {
+    normalize_relay_url(&effective_relay_url(app))
+}
+
+/// The viewer half of a relay session for `device_id`.
+///
+/// The account token stays in Rust: it never enters the webview.
+pub(crate) async fn viewer_ticket(
+    app: &AppHandle,
+    state: &CloudState,
+    device_id: &str,
+) -> Result<RelaySession, String> {
+    let (url, client, token) = signed_in(app, state)?;
+    client
+        .relay_ticket(&token, device_id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// The device half of a relay session for `device_id`: this machine offering
+/// itself to whoever has a grant.
+pub(crate) async fn device_ticket(
+    app: &AppHandle,
+    state: &CloudState,
+    device_id: &str,
+) -> Result<RelaySession, String> {
+    let (url, client, token) = signed_in(app, state)?;
+    client
+        .relay_offer(&token, device_id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// The device half of a relay session for `device_id` (the owner offering this
+/// machine).
+#[tauri::command]
+pub async fn cloud_relay_offer(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<RelaySession, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .relay_offer(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// The viewer half of a relay session: somebody with a live grant.
+#[tauri::command]
+pub async fn cloud_relay_ticket(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    id: String,
+) -> Result<RelaySession, String> {
+    let (url, client, token) = signed_in(&app, &state)?;
+    client
+        .relay_ticket(&token, &id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+// ---------- teams ----------
 /// The teams the signed-in user belongs to.
 #[tauri::command]
 pub async fn cloud_teams(
@@ -691,6 +808,28 @@ mod tests {
         assert!(cache.clear(URL).is_err());
         // The in-memory cache is still cleared, so the UI can sign out.
         assert_eq!(cache.get(URL).unwrap(), None);
+    }
+
+    #[test]
+    fn a_config_file_written_before_the_relay_still_parses() {
+        // The relay setting must not cost an existing user their backend URL.
+        let config: CloudConfig =
+            serde_json::from_str(r#"{"baseUrl":"http://127.0.0.1:8080"}"#).unwrap();
+        assert_eq!(config.base_url, "http://127.0.0.1:8080");
+        assert_eq!(config.relay_url, DEFAULT_RELAY_URL);
+    }
+
+    #[test]
+    fn the_two_settings_do_not_clobber_each_other() {
+        // Setting one must not silently reset the other.
+        let config = CloudConfig {
+            base_url: "http://127.0.0.1:8080".into(),
+            relay_url: "wss://relay.example".into(),
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let back: CloudConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.base_url, "http://127.0.0.1:8080");
+        assert_eq!(back.relay_url, "wss://relay.example");
     }
 
     #[test]

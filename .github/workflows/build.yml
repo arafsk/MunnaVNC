@@ -5,6 +5,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# The repository's default workflow token is read-only, and tauri-action needs
+# to create the release and upload the bundles to it.
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -21,6 +26,13 @@ jobs:
             args: ""
 
     runs-on: ${{ matrix.platform }}
+    env:
+      # create-dmg prettifies the disk image window with AppleScript, and that
+      # call fails on newer macOS ("Can't set toolbar visible of container
+      # window", -10006), which fails the whole bundle. Skipping it leaves a
+      # perfectly good disk image: the app and the /Applications link are
+      # still there, only the window layout is plain.
+      SKIP_JENKINS: "1"
     steps:
       - uses: actions/checkout@v4
 

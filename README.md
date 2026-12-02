@@ -2,7 +2,7 @@
 
 MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide Both VNC Server and VNC Client Connection Build on Tauri 2 (Rust core + React/TypeScript UI).
 
-**Status: M0 shell + M1 viewer + M2 server complete; M3 chat/file/recording done, audio deferred; Linux build verified.**
+**Status: M0 shell + M1 viewer + M2 server complete; M3 chat/file/recording done, audio deferred; M4 accounts, teams and the relay client done; Linux build verified.**
 
 ## What works today
 
@@ -17,11 +17,11 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
-| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 48 backend tests** |
+| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 54 backend tests** |
 | **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, single-use token rotation, configurable server URL | ✅ **M4 slice, Account page + client probe** |
-| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session. *The server registering itself is deferred to the relay* | ✅ **M4 slice, 27 device tests** |
-| **Relay**: a public service that pairs two byte streams, pairing tickets signed by the account backend, RFB tunnelled over WebSocket | 🟡 **M4 slice in progress — the service and the tickets are done; the client transport is not** |
-| E2E | ⏳ M4 |
+| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session. The server registers *itself*, so an entry is a reachable identity and not a typed-in host:port | ✅ **M4 slice, 28 device tests** |
+| **Relay**: a public service that pairs two byte streams, pairing tickets signed by the account backend, RFB tunnelled over WebSocket | ✅ **M4 slice — the service, the tickets and the client transport are all done; both ends dial out, so no port is opened** |
+| E2E | ⏳ not started — the relay forwards opaque bytes, so a channel *can* be encrypted end to end; the grant still does not reach the host |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
 by host and port, not by stored device id alone.
@@ -34,6 +34,7 @@ src-tauri/            Rust core (Tauri 2)
   src/vnc.rs          viewer commands + session registry
   src/rfb_server.rs   RFB 3.8 server (capture + input injection)
   src/control.rs      chat + file-transfer channel (rfb_port + 1)
+  src/relay.rs        the relay transport (a WebSocket as a byte stream)
   src/recording.rs    replayable .mvncrec recorder
   src/cloud_client.rs account HTTP client (Tauri-free, testable)
   src/cloud.rs        keychain token + account commands
@@ -127,8 +128,9 @@ wheel, keyboard and file transfer) and a *view only* badge in the session bar.
 Chat stays available: it is a message to the other side, not input to the
 machine. That gate lives in this client: the host's VNC server does not know
 about the grant, so anyone who knows the host and port can still connect with a
-different VNC client. Carrying the grant into the connection path is part of
-the relay and E2E work.
+different VNC client. The relay does not change that either — it forwards
+bytes without knowing who is on either end — so carrying the grant into the
+connection path is still E2E work.
 
 Local devices are untouched by all of this and stay in `devices.json`.
 
@@ -146,9 +148,22 @@ somebody with a live grant asks for the other, and both halves carry the same
 channel id. The relay verifies the ticket's signature with the key it shares
 with the backend (`RELAY_TICKET_KEY`) and pairs the two halves.
 
-The client half of this is not done yet: the service, the tickets and the
-end-to-end test are in, the Tauri transport that tunnels RFB over the relay
-is not.
+**Both halves of the client are in.** `src-tauri/src/relay.rs` turns one half
+of a paired channel into an `AsyncRead + AsyncWrite` byte stream, so the RFB
+engine and the RFB server run over a relay without knowing it:
+
+- The **viewer** picks *Over relay* on a team device. The ticket is fetched in
+  Rust, so the account token never enters the webview.
+- The **machine** picks *Share this machine* on the Settings page and names
+  the account device it is. It mints its own half and dials out, so the
+  registry entry becomes a real reachable identity instead of a typed-in
+  host:port. A channel is good for one session, so the machine offers a fresh
+  one for the next viewer.
+- Chat and file transfer ride a **channel of their own**, so the screen path
+  carries nothing but the screen.
+
+The relay URL is configuration, next to the backend URL: set it on the
+Account page, or with `MUNNAVNC_RELAY_URL`. It is meant to run behind TLS.
 
 The OS keychain round-trip is opt-in in tests because it can prompt:
 
@@ -165,6 +180,10 @@ cd src-tauri && cargo test --lib keychain_round_trip -- --ignored
   differ only in backend choice.
 - **Storage** is plain JSON under the Tauri app-data directory; moving to SQLite
   is a drop-in change behind the same command surface.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
 
 ## Trademark note
 

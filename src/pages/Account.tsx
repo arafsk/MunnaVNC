@@ -8,6 +8,10 @@ export default function Account() {
   const [serverInput, setServerInput] = useState("");
   /** What the commands actually use (env override applied). */
   const [effectiveUrl, setEffectiveUrl] = useState("");
+  /** The relay URL field (editable). */
+  const [relayInput, setRelayInput] = useState("");
+  /** What the commands actually use (env override applied). */
+  const [effectiveRelay, setEffectiveRelay] = useState("");
   const [user, setUser] = useState<CloudUser | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -36,6 +40,8 @@ export default function Account() {
       .then((c) => {
         setServerInput(c.baseUrl);
         setEffectiveUrl(c.baseUrl);
+        setRelayInput(c.relayUrl);
+        setEffectiveRelay(c.relayUrl);
       })
       .catch((e) => setError(formatError(e)));
     void checkSession();
@@ -49,9 +55,27 @@ export default function Account() {
       const c = await cloud.setBaseUrl(serverInput);
       setServerInput(c.baseUrl);
       setEffectiveUrl(c.baseUrl);
+      setRelayInput(c.relayUrl);
+      setEffectiveRelay(c.relayUrl);
       setNotice("Server saved");
       // Sessions are keyed by server, so the new server starts signed out.
       await checkSession();
+    } catch (e) {
+      setError(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRelay() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const c = await cloud.setRelayUrl(relayInput);
+      setRelayInput(c.relayUrl);
+      setEffectiveRelay(c.relayUrl);
+      setNotice("Relay saved");
     } catch (e) {
       setError(formatError(e));
     } finally {
@@ -222,6 +246,28 @@ export default function Account() {
             {effectiveUrl ? `Effective: ${effectiveUrl}. ` : ""}
             <code>MUNNAVNC_API_URL</code> overrides this at launch. Each server
             keeps its own saved session.
+          </p>
+
+          <div className="field" style={{ marginTop: 18 }}>
+            <label htmlFor="relay-url">Relay URL</label>
+            <input
+              id="relay-url"
+              className="input"
+              value={relayInput}
+              onChange={(e) => setRelayInput(e.target.value)}
+              placeholder="wss://relay.example.com"
+              spellCheck={false}
+            />
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <button className="btn btn-primary" onClick={saveRelay} disabled={busy}>
+              Save relay
+            </button>
+          </div>
+          <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 12, marginBottom: 0 }}>
+            {effectiveRelay ? `Effective: ${effectiveRelay}. ` : ""}
+            <code>MUNNAVNC_RELAY_URL</code> overrides this at launch. The relay
+            pairs the two ends of a session, so neither side needs an open port.
           </p>
         </section>
 

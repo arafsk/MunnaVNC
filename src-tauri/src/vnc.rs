@@ -1,5 +1,7 @@
 //! Tauri session layer: one task per connection, framebuffer shared with the UI.
 
+use crate::cloud::CloudState;
+use crate::control::ControlClient;
 use crate::rfb::Frame;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -7,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
+use tokio::io::{AsyncRead, AsyncWrite};
 use vnc::{PixelFormat, VncConnector, VncEncoding, X11Event};
 
 /// Recorder writing to a buffered file.
@@ -60,25 +63,16 @@ fn lock_err<T>(e: std::sync::PoisonError<T>) -> String {
     format!("session state poisoned: {e}")
 }
 
-#[tauri::command]
-pub async fn vnc_connect(
-    app: AppHandle,
-    sessions: State<'_, Sessions>,
-    id: String,
-    host: String,
-    port: u16,
-    password: Option<String>,
-) -> Result<VncStatus, String> {
-    let addr = format!("{host}:{port}");
-    let tcp = tokio::time::timeout(
-        Duration::from_secs(8),
-        tokio::net::TcpStream::connect(&addr),
-    )
-    .await
-    .map_err(|_| format!("Connecting to {addr} timed out after 8s"))?
-    .map_err(|e| format!("Cannot reach {addr}: {e}"))?;
-
-    let mut connector = VncConnector::new(tcp)
+/// The RFB handshake over an already-open stream.
+///
+/// The stream is generic on purpose: a TCP connection and a relay channel
+/// are the same protocol to the engine, and the framebuffer plumbing does
+/// not change at all between them.
+async fn handshake_over<S>(stream: S, password: Option<String>) -> Result<vnc::VncClient, String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
+{
+    let mut connector = VncConnector::new(stream)
         .set_pixel_format(PixelFormat::rgba())
         .add_encoding(VncEncoding::Zrle)
         .add_encoding(VncEncoding::Trle)
@@ -92,23 +86,28 @@ pub async fn vnc_connect(
     let pw = password.unwrap_or_default();
     connector = connector.set_auth_method(async move { Ok(pw) });
 
-    let client = connector
+    connector
         .build()
         .map_err(|e| format!("RFB handshake failed: {e}"))?
         .try_start()
         .await
         .map_err(|e| format!("RFB handshake failed: {e}"))?
         .finish()
-        .map_err(|e| format!("RFB handshake failed: {e}"))?;
+        .map_err(|e| format!("RFB handshake failed: {e}"))
+}
 
+/// Put a connected client into the session registry and start pumping frames
+/// into the shared framebuffer.
+fn start_session(
+    app: AppHandle,
+    sessions: &Sessions,
+    id: String,
+    client: vnc::VncClient,
+    control_client: Option<ControlClient>,
+) -> Result<VncStatus, String> {
     let server_name = client.server_name().to_string();
     let frame = Arc::new(Mutex::new(Frame::new(1, 1)));
     let alive = Arc::new(AtomicBool::new(true));
-
-    // Best effort: the control channel exists only between MunnaVNC peers.
-    let control_client = crate::control::ControlClient::connect(&host, port.saturating_add(1))
-        .await
-        .ok();
     let control = Arc::new(tokio::sync::Mutex::new(control_client));
     let recorder: Arc<Mutex<Option<ActiveRecording>>> = Arc::new(Mutex::new(None));
 
@@ -205,6 +204,83 @@ pub async fn vnc_connect(
         version,
         server_name,
     })
+}
+
+#[tauri::command]
+pub async fn vnc_connect(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    id: String,
+    host: String,
+    port: u16,
+    password: Option<String>,
+) -> Result<VncStatus, String> {
+    let addr = format!("{host}:{port}");
+    let tcp = tokio::time::timeout(
+        Duration::from_secs(8),
+        tokio::net::TcpStream::connect(&addr),
+    )
+    .await
+    .map_err(|_| format!("Connecting to {addr} timed out after 8s"))?
+    .map_err(|e| format!("Cannot reach {addr}: {e}"))?;
+
+    let client = handshake_over(tcp, password).await?;
+
+    // Best effort: the control channel exists only between MunnaVNC peers.
+    let control_client = ControlClient::connect(&host, port.saturating_add(1))
+        .await
+        .ok();
+
+    start_session(app, &sessions, id, client, control_client)
+}
+
+/// Open a session to a device through the relay.
+///
+/// Neither end needs an open port: both dial out to the relay and the relay
+/// pairs them. The ticket is fetched in Rust, so the account token never
+/// enters the webview.
+#[tauri::command]
+pub async fn vnc_connect_relay(
+    app: AppHandle,
+    sessions: State<'_, Sessions>,
+    cloud: State<'_, CloudState>,
+    id: String,
+    device_id: String,
+    password: Option<String>,
+) -> Result<VncStatus, String> {
+    let session = crate::cloud::viewer_ticket(&app, &cloud, &device_id).await?;
+    let relay_url = crate::cloud::relay_url(&app)?;
+    let url = crate::relay::channel_url(&relay_url, &session.channel, &session.ticket)?;
+
+    let stream = tokio::time::timeout(
+        Duration::from_secs(15),
+        crate::relay::RelayStream::connect(&url),
+    )
+    .await
+    .map_err(|_| format!("Connecting to the relay at {relay_url} timed out after 15s"))?
+    .map_err(|e| e.to_string())?;
+
+    // Chat and file transfer ride a channel of their own, so the screen path
+    // carries nothing but the screen. Best effort: a session without chat is
+    // still a session.
+    let control_client = match session.control.as_ref() {
+        Some(half) => {
+            let url = crate::relay::channel_url(&relay_url, &half.channel, &half.ticket)?;
+            match tokio::time::timeout(
+                Duration::from_secs(15),
+                crate::relay::RelayStream::connect(&url),
+            )
+            .await
+            {
+                Ok(Ok(stream)) => Some(ControlClient::from_stream(Box::new(stream))),
+                Ok(Err(_)) | Err(_) => None,
+            }
+        }
+        None => None,
+    };
+
+    let client = handshake_over(stream, password).await?;
+    start_session(app, &sessions, id, client, control_client)
 }
 
 #[tauri::command]

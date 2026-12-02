@@ -46,6 +46,8 @@ export interface CloudUser {
 
 export interface CloudConfig {
   baseUrl: string;
+  /** The relay that pairs the two ends of a session. */
+  relayUrl: string;
 }
 
 export type DevicePermission = "view" | "control";
@@ -111,6 +113,42 @@ export interface SessionOutcome {
   user: CloudUser;
   /** Set when the session is live but could not be saved to the keychain. */
   warning?: string;
+}
+
+/**
+ * One half of a relay channel.
+ *
+ * The backend mints these and the relay verifies them; the app never sees
+ * them in the normal flow, because the ticket is fetched in Rust.
+ */
+export interface RelayHalf {
+  /** The channel both sides of the session meet on. */
+  channel: string;
+  /** The signed ticket that opens one half of the channel. */
+  ticket: string;
+  /** Which half this ticket opens: `device` or `viewer`. */
+  side: string;
+  /** Unix seconds after which the ticket is dead. */
+  expiresAt: number;
+}
+
+/**
+ * A relay session: the session's own half, and the control half beside it.
+ *
+ * Chat and file transfer are a separate stream from the screen, so they get
+ * their own channel.
+ */
+export interface RelaySession {
+  /** The channel the session itself meets on. */
+  channel: string;
+  /** The signed ticket that opens this half of the channel. */
+  ticket: string;
+  /** Which half this ticket opens: `device` or `viewer`. */
+  side: string;
+  /** Unix seconds after which the ticket is dead. */
+  expiresAt: number;
+  /** The control half of the same session, when the backend mints one. */
+  control?: RelayHalf | null;
 }
 
 export interface LoginOutcome {

@@ -12,8 +12,8 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 pub const RFB_VERSION: &[u8; 12] = b"RFB 003.008\n";
 
@@ -186,6 +186,10 @@ pub struct ServerState {
     pub last_error: Mutex<Option<String>>,
     pub failed_auths: AtomicUsize,
     pub locked_until: Mutex<Option<Instant>>,
+    /// How the machine is reachable: `tcp` or `relay`.
+    pub mode: Mutex<String>,
+    /// The relay channel currently on offer.
+    pub relay_channel: Mutex<Option<String>>,
 }
 
 impl ServerState {
@@ -230,7 +234,11 @@ impl ServerState {
     }
 }
 
-async fn read_exact(s: &mut TcpStream, n: usize) -> io::Result<Vec<u8>> {
+/// Read exactly `n` bytes.
+///
+/// Generic over the stream so the same server code runs over a TCP socket and
+/// over a relay channel: the protocol must not know how the bytes arrive.
+async fn read_exact<S: AsyncRead + Unpin>(s: &mut S, n: usize) -> io::Result<Vec<u8>> {
     let mut buf = vec![0u8; n];
     s.read_exact(&mut buf).await?;
     Ok(buf)
@@ -253,8 +261,8 @@ fn pixel_format_bytes() -> [u8; 16] {
 }
 
 /// Handshake. Returns the client's shared flag, or None if it refused.
-async fn handshake(
-    stream: &mut TcpStream,
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
     opts: &ServerOptions,
     state: &Arc<ServerState>,
     (w, h): (u32, u32),
@@ -332,7 +340,12 @@ async fn handshake(
     Ok(Some(shared))
 }
 
-async fn send_frame(stream: &mut TcpStream, w: u32, h: u32, rgba: &[u8]) -> io::Result<()> {
+async fn send_frame<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    w: u32,
+    h: u32,
+    rgba: &[u8],
+) -> io::Result<()> {
     let mut msg = Vec::with_capacity(16 + rgba.len());
     msg.push(0); // FramebufferUpdate
     msg.push(0); // padding
@@ -346,8 +359,13 @@ async fn send_frame(stream: &mut TcpStream, w: u32, h: u32, rgba: &[u8]) -> io::
     stream.write_all(&msg).await
 }
 
-async fn serve_client(
-    mut stream: TcpStream,
+/// Serve one client over an already-established stream.
+///
+/// The stream is generic on purpose: a TCP connection and a relay channel are
+/// the same protocol to this server, and the relay path reuses this code
+/// unchanged rather than growing a second implementation of the RFB server.
+pub async fn serve_client<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    mut stream: S,
     opts: ServerOptions,
     mut capture: Box<dyn Capture>,
     state: Arc<ServerState>,
@@ -381,8 +399,8 @@ async fn serve_client(
     let _ = stream.shutdown().await;
 }
 
-async fn client_loop(
-    stream: &mut TcpStream,
+async fn client_loop<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
     opts: &ServerOptions,
     capture: &mut dyn Capture,
     state: Arc<ServerState>,

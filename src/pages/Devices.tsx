@@ -31,7 +31,7 @@ export default function Devices({
   onConnect,
   onGoAccount,
 }: {
-  onConnect: (d: Device, password?: string, viewOnly?: boolean) => void;
+  onConnect: (d: Device, password?: string, viewOnly?: boolean, relayDeviceId?: string) => void;
   onGoAccount?: () => void;
 }) {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -39,7 +39,12 @@ export default function Devices({
   const [filter, setFilter] = useState<"all" | "online" | "offline">("all");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [editing, setEditing] = useState<Device | null>(null);
-  const [authFor, setAuthFor] = useState<{ device: Device; viewOnly: boolean } | null>(null);
+  const [authFor, setAuthFor] = useState<{
+    device: Device;
+    viewOnly: boolean;
+    /** The cloud device to reach through the relay, when not connecting direct. */
+    relayDeviceId?: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -172,6 +177,17 @@ export default function Devices({
     setAuthFor({ device: d, viewOnly });
   }
 
+  /** Connect through the relay: both ends dial out, no open port anywhere. */
+  function connectOverRelay(d: CloudDevice) {
+    setError(null);
+    setNotice(null);
+    setAuthFor({
+      device: asLocal(d),
+      viewOnly: isViewOnlyRole(d.role),
+      relayDeviceId: d.id,
+    });
+  }
+
   async function saveCloud(draft: { id: string; name: string; host: string; port: number }) {
     setError(null);
     try {
@@ -293,6 +309,13 @@ export default function Devices({
                   >
                     Connect
                   </button>
+                  <button
+                    className="btn"
+                    title="Connect through the relay — neither side needs an open port"
+                    onClick={() => connectOverRelay(d)}
+                  >
+                    Over relay
+                  </button>
                   {owner && (
                     <>
                       <button className="btn btn-ghost" onClick={() => setCloudEditing(d)}>
@@ -404,11 +427,12 @@ export default function Devices({
         <ConnectDialog
           device={authFor.device}
           viewOnly={authFor.viewOnly}
+          overRelay={!!authFor.relayDeviceId}
           onCancel={() => setAuthFor(null)}
           onGo={(password) => {
-            const { device, viewOnly } = authFor;
+            const { device, viewOnly, relayDeviceId } = authFor;
             setAuthFor(null);
-            onConnect(device, password, viewOnly);
+            onConnect(device, password, viewOnly, relayDeviceId);
           }}
         />
       )}
@@ -869,11 +893,13 @@ function ShareDialog({
 function ConnectDialog({
   device,
   viewOnly,
+  overRelay,
   onCancel,
   onGo,
 }: {
   device: Device;
   viewOnly: boolean;
+  overRelay: boolean;
   onCancel: () => void;
   onGo: (password?: string) => void;
 }) {
@@ -885,8 +911,14 @@ function ConnectDialog({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Connect to {device.name}</h3>
         <p className="device-addr" style={{ margin: 0 }}>
-          {device.host}:{device.port}
+          {overRelay ? "through the relay" : `${device.host}:${device.port}`}
         </p>
+        {overRelay && (
+          <p style={{ fontSize: 12, color: "var(--muted)" }}>
+            Both ends dial out to the relay, so neither this machine nor the other one
+            needs an open port.
+          </p>
+        )}
         {viewOnly && (
           <p style={{ fontSize: 12, color: "var(--muted)" }}>
             This device is shared with you as view only, so keyboard and mouse stay
