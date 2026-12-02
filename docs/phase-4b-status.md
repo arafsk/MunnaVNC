@@ -20,7 +20,9 @@ what is not, and what the open decisions are.
 | **Viewer connects over the relay** | `src-tauri/src/vnc.rs` | **done** |
 | **Device registers itself** | `src-tauri/src/server.rs` | **done** |
 | **Relay in the UI** | `src/pages/*`, `src/lib/*` | **done** |
-| **Control channel over the relay** | `src-tauri/src/control.rs` | **not started — decision made, see below** |
+| **Control channel over the relay** | `src-tauri/src/control.rs`, `backend/src/devices.rs` | **done** |
+
+**Phase 4b is complete.** Everything in the table above is landed and tested.
 
 ## The backend API is already there
 
@@ -93,7 +95,37 @@ answer to the two relay endpoints gains a `control` object.
 5. ✅ The device side: the running server mints its own half and serves RFB
    over the relay.
 6. ✅ The frontend: Devices page, ServerPanel, Account page.
-7. ⬜ The control channel over the relay (the decision above).
+7. ✅ The control channel over the relay (the decision above).
+
+## What is still open
+
+- **E2E (issue #6)** — the relay forwards opaque bytes, so a channel can be
+  encrypted end to end without changing it. The grant still does not reach
+  the host: the RFB server on the device side does not know who is on the
+  other end.
+- **Audio (issues #2, #10)** — untouched.
+- **The Windows CI does not run the new relay tests.** `test.yml` runs
+  `cargo test --lib` on Windows because `rfb_live` needs python3, but the
+  relay tests are plain Rust and would run there. Tightening that means
+  editing a workflow file, which needs the `workflow` token scope — left
+  alone deliberately.
+
+## How it is used
+
+```bash
+# The relay, with the same key the backend uses.
+RELAY_TICKET_KEY=<at least 32 characters> BIND_ADDR=0.0.0.0:8081 cargo run   # in relay/
+
+# The account backend.
+cd backend && RELAY_TICKET_KEY=<the same key> cargo run                        # http://127.0.0.1:8080
+
+# The app, pointed at both.
+MUNNAVNC_API_URL=http://127.0.0.1:8080 MUNNAVNC_RELAY_URL=ws://127.0.0.1:8081 npm run tauri dev
+```
+
+Then: sign in on the Account page, add a device to your account on the
+Devices page, share it from Settings → *Share this machine*, and pick *Over
+relay* on the device from the other account.
 
 ## Tests
 
@@ -121,4 +153,16 @@ Both suites pull the `relay/` and `backend/` crates in as dev-dependencies of
   its stream), `22d6df0` (the transport), `0d8f893` (account client + relay
   URL), `b752dcf` (the viewer), `971d55f` (the device registers itself),
   `4a638b5` (the UI).
-- **2026-12-02** — Next: slice 7, the control channel over the relay.
+- **2026-12-02, slice 7 landed** (`560313b`): the control channel over the
+  relay, on a channel of its own. The backend mints both halves from one
+  channel; the control channel id is derived as `<channel>:control`.
+- **2026-12-02** — Two things fixed after the first cut: an expired offer is
+  no longer reported as a server fault (`cc4c361`), and the docs were brought
+  in line (`d3119a5`).
+
+## Where the work is
+
+The commits are **local, on `main`** — nothing has been pushed. The repo's
+convention is a branch and a PR (`phase-4-relay` → PR #20), so the work
+probably wants the same: `git checkout -b phase-4b-relay-client` from the
+current `main`, push that, and open a PR against it.
