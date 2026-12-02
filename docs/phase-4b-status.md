@@ -14,13 +14,13 @@ what is not, and what the open decisions are.
 | Relay service | `relay/` | done (merged, PR #20) |
 | Ticket format | `ticket/` | done (merged, PR #20) |
 | Backend mints both halves | `backend/src/devices.rs` | done (merged, PR #20) |
-| **Stream adapter** | `src-tauri/src/relay.rs` | **not started** |
-| **RFB server over a generic stream** | `src-tauri/src/rfb_server.rs` | **not started** |
-| **Account client relay methods** | `src-tauri/src/cloud_client.rs`, `cloud.rs` | **not started** |
-| **Viewer connects over the relay** | `src-tauri/src/vnc.rs` | **not started** |
-| **Device registers itself** | `src-tauri/src/server.rs` | **not started** |
-| **Control channel over the relay** | `src-tauri/src/control.rs` | **not started — decision open** |
-| **Frontend** | `src/pages/{Devices,ServerPanel,Account}.tsx`, `src/lib/cloud.ts` | **not started** |
+| **Stream adapter** | `src-tauri/src/relay.rs` | **done** |
+| **RFB server over a generic stream** | `src-tauri/src/rfb_server.rs` | **done** |
+| **Account client relay methods** | `src-tauri/src/cloud_client.rs`, `cloud.rs` | **done** |
+| **Viewer connects over the relay** | `src-tauri/src/vnc.rs` | **done** |
+| **Device registers itself** | `src-tauri/src/server.rs` | **done** |
+| **Relay in the UI** | `src/pages/*`, `src/lib/*` | **done** |
+| **Control channel over the relay** | `src-tauri/src/control.rs` | **not started — decision made, see below** |
 
 ## The backend API is already there
 
@@ -49,44 +49,66 @@ halves. It forwards opaque bytes and nothing else.
   read/write halves. It reads and writes from one place.
 - `tokio-tungstenite` 0.30 does **not** implement `AsyncRead`/`AsyncWrite` for
   `WebSocketStream`, so the adapter is ours to write.
-- `rfb_server.rs` takes `&mut TcpStream` in `read_exact`, `handshake`,
-  `send_frame`, `serve_client` and `client_loop` today. Those five functions
-  are the refactor.
 - The RFB server sends whole-screen **Raw** frames, so a single WebSocket
   message can be ~14 MB on a 2560x1440 screen. The adapter's inbound buffer
-  must not assume small messages.
+  must not assume small messages, and the outbound side is chunked at 64 KiB
+  because tungstenite caps a frame at 16 MiB.
+- **Neither the viewer nor the server ever calls `flush`** — tokio's
+  `write_all` does not — so the adapter puts the bytes on the wire itself.
+  Without that the RFB handshake deadlocks on both sides. This was found by
+  the end-to-end test, not by reading.
 
-## Open decision: the control channel over the relay
+## The decision: the control channel over the relay
 
 Chat and file transfer ride a **separate TCP port** (`rfb_port + 1`) today.
 Over the relay there is one channel, so the control channel has to go
-*somewhere*. Two options:
+*somewhere*.
 
-- **(a) A second ticket pair** — a second channel for control. Simpler client
-  code, but the backend has to mint a second channel per device (it stores one
-  `relay_channel` column today) and both ends have to open two sockets, so
-  there are two failure modes and a race.
-- **(b) A 1-byte tag per frame** — multiplex RFB and control over the one
-  channel: `[tag][u32 len][payload]`, tag 0 = RFB, tag 1 = control. The relay
-  and the backend need no change at all, but the client needs a multiplexer
-  and the RFB side needs an adapter that strips the tags.
+**Chosen: a second ticket pair — a second channel.**
 
-**Not decided yet.** Whoever finishes this writes the choice and the reason
-here, and into the PR.
+Why:
+
+- The RFB path stays exactly as it is: one adapter, one byte stream, no
+  multiplexer between the protocol and the wire. The RFB path is the critical
+  one, and it is now covered end to end by tests. The alternative — a 1-byte
+  tag per frame — would put a new concurrent layer under *both* protocols:
+  two readers on one socket, a shared write lock, and tag framing the RFB byte
+  stream has to be threaded through. That is where subtle deadlocks live, and
+  the RFB path has no reason to carry that risk.
+- The cost is one extra WebSocket connection per session and one extra ticket
+  pair. The relay and the ticket format need **no change at all**.
+
+How it lands: the backend mints both halves from one channel, so the control
+channel id is derived from the stored one (no new column, no migration). The
+answer to the two relay endpoints gains a `control` object.
 
 ## Plan (slices, each one lands on its own)
 
-1. `rfb_server.rs` generic over its stream. Loopback tests stay green. Lands
-   on its own — it is the risky part.
-2. `src-tauri/src/relay.rs`: `RelayStream` (WebSocket → `AsyncRead +
+1. ✅ `rfb_server.rs` generic over its stream. Loopback tests stayed green.
+2. ✅ `src-tauri/src/relay.rs`: `RelayStream` (WebSocket → `AsyncRead +
    AsyncWrite`) plus the dial helper.
-3. `cloud_client.rs` + `cloud.rs`: the two relay methods and the relay URL as
-   configuration, like the backend URL.
-4. `vnc.rs`: `vnc_connect_relay` — the viewer half of the session.
-5. The device side: the running server mints its own half and serves RFB over
-   the relay.
-6. The control channel over the relay (the decision above).
-7. The frontend: Devices page, ServerPanel, Account page.
+3. ✅ `cloud_client.rs` + `cloud.rs`: the two relay methods and the relay URL
+   as configuration, like the backend URL.
+4. ✅ `vnc.rs`: `vnc_connect_relay` — the viewer half of the session.
+5. ✅ The device side: the running server mints its own half and serves RFB
+   over the relay.
+6. ✅ The frontend: Devices page, ServerPanel, Account page.
+7. ⬜ The control channel over the relay (the decision above).
+
+## Tests
+
+- `src-tauri/tests/relay_stream.rs` — the real relay and the real adapter:
+  bytes both ways, a payload larger than one WebSocket message, the RFB
+  server serving a session over a channel, and the actual `vnc-rs` engine
+  receiving a frame across it.
+- `src-tauri/tests/relay_session.rs` — the whole chain through the app's own
+  code (`cloud_client`, `RelayStream`, `rfb_server`) against the real backend
+  and the real relay: a viewer reaches a shared machine with no open port on
+  either side, a stranger with no grant gets no viewer half, and each session
+  gets its own channel.
+
+Both suites pull the `relay/` and `backend/` crates in as dev-dependencies of
+`src-tauri`, so they test the real services rather than stand-ins.
 
 ## Log
 
@@ -95,3 +117,8 @@ here, and into the PR.
   The parked starter files the issue mentions (`phase4b-relay-stream.rs`,
   `phase4b-client.patch`) are **not on this machine** — they were written on
   another one — so this slice starts from scratch.
+- **2026-12-02, slices 1–6 landed.** Commits: `25ec493` (server generic over
+  its stream), `22d6df0` (the transport), `0d8f893` (account client + relay
+  URL), `b752dcf` (the viewer), `971d55f` (the device registers itself),
+  `4a638b5` (the UI).
+- **2026-12-02** — Next: slice 7, the control channel over the relay.
