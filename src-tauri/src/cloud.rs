@@ -536,10 +536,45 @@ pub async fn cloud_device_revoke_share(
 
 // ---------- relay pairing ----------
 
-/// The device half of a relay session: the owner offering this machine.
+/// The relay this app talks to, validated.
 ///
-/// The backend rotates the channel every time, so a channel is good for one
-/// session and a ticket that leaks cannot be replayed into a second one.
+/// The relay URL is configuration, so a hand-edited bad value is reported
+/// when it is used and can still be corrected from the Account page.
+pub(crate) fn relay_url(app: &AppHandle) -> Result<String, String> {
+    normalize_relay_url(&effective_relay_url(app))
+}
+
+/// The viewer half of a relay session for `device_id`.
+///
+/// The account token stays in Rust: it never enters the webview.
+pub(crate) async fn viewer_ticket(
+    app: &AppHandle,
+    state: &CloudState,
+    device_id: &str,
+) -> Result<RelayTicket, String> {
+    let (url, client, token) = signed_in(app, state)?;
+    client
+        .relay_ticket(&token, device_id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// The device half of a relay session for `device_id`: this machine offering
+/// itself to whoever has a grant.
+pub(crate) async fn device_ticket(
+    app: &AppHandle,
+    state: &CloudState,
+    device_id: &str,
+) -> Result<RelayTicket, String> {
+    let (url, client, token) = signed_in(app, state)?;
+    client
+        .relay_offer(&token, device_id)
+        .await
+        .map_err(|e| device_error(&url, &state.tokens, e))
+}
+
+/// The device half of a relay session for `device_id` (the owner offering this
+/// machine).
 #[tauri::command]
 pub async fn cloud_relay_offer(
     app: AppHandle,

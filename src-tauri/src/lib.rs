@@ -292,6 +292,7 @@ pub fn run() {
             cloud::cloud_team_add_member,
             cloud::cloud_team_remove_member,
             vnc::vnc_connect,
+            vnc::vnc_connect_relay,
             vnc::vnc_status,
             vnc::vnc_frame,
             vnc::vnc_input,

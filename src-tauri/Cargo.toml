@@ -39,9 +39,10 @@ keyring = { version = "3", default-features = false, features = ["windows-native
 keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
 
 [dev-dependencies]
-# The real relay service, so the transport can be tested against it rather
-# than against a stand-in.
+# The real relay service and the real account backend, so the transport can
+# be tested against them rather than against a stand-in.
 munnavnc-relay = { path = "../relay" }
+munnavnc-server = { path = "../backend" }
 axum = { version = "0.8.9", features = ["ws"] }
 
 [profile.release]
