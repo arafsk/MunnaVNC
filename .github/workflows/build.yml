@@ -74,3 +74,9 @@ jobs:
           # would send it to a bun that is not installed on the runner. This
           # project builds with npm, so say so.
           tauriScript: npm run tauri
+          # Without these the action builds the bundles and then says
+          # "No releaseId or tagName provided, skipping all uploads" - it
+          # does not work out the tag from the push on its own, and it needs
+          # a release name to create the release in the first place.
+          tagName: ${{ github.ref_name }}
+          releaseName: MunnaVNC ${{ github.ref_name }}
