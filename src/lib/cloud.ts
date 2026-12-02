@@ -6,6 +6,7 @@ import type {
   DevicePermission,
   DeviceShare,
   LoginOutcome,
+  RelayTicket,
   SessionOutcome,
   Team,
   TeamDetail,
@@ -18,6 +19,10 @@ export const cloud = {
 
   setBaseUrl: (baseUrl: string) =>
     invoke<CloudConfig>("cloud_set_base_url", { baseUrl }),
+
+  /** Point the app at a relay. The URL is configuration, like the backend. */
+  setRelayUrl: (relayUrl: string) =>
+    invoke<CloudConfig>("cloud_set_relay_url", { relayUrl }),
 
   login: (email: string, password: string) =>
     invoke<LoginOutcome>("auth_login", { email, password }),
@@ -64,6 +69,23 @@ export const cloud = {
 
   revokeShare: (id: string, userId: string) =>
     invoke<void>("cloud_device_revoke_share", { id, userId }),
+
+  // --- relay pairing ---
+
+  /**
+   * The device half of a relay session: this machine offering itself.
+   *
+   * The owner only. The backend rotates the channel every time, so a channel
+   * is good for one session.
+   */
+  relayOffer: (id: string) => invoke<RelayTicket>("cloud_relay_offer", { id }),
+
+  /**
+   * The viewer half of a relay session.
+   *
+   * Only somebody with a live grant gets one: the grant is the permission.
+   */
+  relayTicket: (id: string) => invoke<RelayTicket>("cloud_relay_ticket", { id }),
 
   // --- teams ---
 

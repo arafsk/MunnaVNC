@@ -30,6 +30,20 @@ export const vnc = {
   connect: (id: string, host: string, port: number, password?: string) =>
     invoke<VncStatus>("vnc_connect", { id, host, port, password: password ?? null }),
 
+  /**
+   * Connect through the relay.
+   *
+   * Both ends dial out, so neither the viewer nor the machine being shared
+   * needs an open port. The pairing ticket is fetched in Rust, so the
+   * account token never reaches the webview.
+   */
+  connectRelay: (id: string, deviceId: string, password?: string) =>
+    invoke<VncStatus>("vnc_connect_relay", {
+      id,
+      deviceId,
+      password: password ?? null,
+    }),
+
   status: (id: string) => invoke<VncStatus>("vnc_status", { id }),
 
   /** Raw RGBA8 bytes for the current framebuffer. */

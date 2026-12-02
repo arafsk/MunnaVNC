@@ -10,12 +10,15 @@ export default function Session({
   device,
   password,
   viewOnly = false,
+  relayDeviceId,
   onClose,
 }: {
   device: Device;
   password?: string;
   /** Shared as "view" in the cloud registry: never send input to the host. */
   viewOnly?: boolean;
+  /** The cloud device to reach through the relay, when not connecting direct. */
+  relayDeviceId?: string;
   onClose: () => void;
 }) {
   const id = sessionIdFor(device);
@@ -42,8 +45,10 @@ export default function Session({
   // --- connection ---
   useEffect(() => {
     let cancelled = false;
-    vnc
-      .connect(id, device.host, device.port, password)
+    const opening = relayDeviceId
+      ? vnc.connectRelay(id, relayDeviceId, password)
+      : vnc.connect(id, device.host, device.port, password);
+    opening
       .then((s) => {
         if (cancelled) return;
         setStatus(s);
@@ -61,7 +66,7 @@ export default function Session({
       cancelled = true;
       vnc.disconnect(id).catch(() => {});
     };
-  }, [id, device.host, device.port, password]);
+  }, [id, device.host, device.port, password, relayDeviceId]);
 
   // --- server-pushed events ---
   useEffect(() => {

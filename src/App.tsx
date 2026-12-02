@@ -22,6 +22,8 @@ export default function App() {
     device: Device;
     password?: string;
     viewOnly?: boolean;
+    /** The cloud device to reach through the relay, when not connecting direct. */
+    relayDeviceId?: string;
   } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -145,6 +147,7 @@ export default function App() {
             device={active.device}
             password={active.password}
             viewOnly={active.viewOnly}
+            relayDeviceId={active.relayDeviceId}
             onClose={() => setActive(null)}
           />
         ) : (
@@ -169,8 +172,8 @@ export default function App() {
               {view === "home" && <Home onGoDevices={() => setView("devices")} info={info} />}
               {view === "devices" && (
                 <Devices
-                  onConnect={(d, password, viewOnly) =>
-                    setActive({ device: d, password, viewOnly })
+                  onConnect={(d, password, viewOnly, relayDeviceId) =>
+                    setActive({ device: d, password, viewOnly, relayDeviceId })
                   }
                   onGoAccount={() => setView("account")}
                 />
