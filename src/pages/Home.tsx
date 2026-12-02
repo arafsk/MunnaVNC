@@ -47,9 +47,8 @@ export default function Home({
             {info?.engine ?? "Starting…"}
           </p>
           <p style={{ color: "var(--muted)", fontSize: 12, margin: 0 }}>
-            Screen, keyboard and clipboard streaming arrive with the RFB engine in
-            milestone M1. This build is the M0 shell: navigation, device storage and
-            connection probing are live.
+            Screen, keyboard, wheel and clipboard all work over RFB 3.8. Audio and
+            annotations are not in this build yet.
           </p>
         </section>
       </div>

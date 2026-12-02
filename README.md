@@ -17,11 +17,11 @@ MunnaVNC is a Standalone Cross-platform Remote Desktop Application Which Provide
 | **Session chat + file transfer** (MunnaVNC control channel, port+1: JSON frames + offset-addressed chunks, path-traversal-safe writes) | ✅ **M3 slice, tested end-to-end** |
 | **Session recording** (replayable `.mvncrec`: zstd-compressed frame snapshots + timestamps, Recordings page with player) | ✅ **M3 slice, tested** |
 | Audio (mic + system), annotations | ⏳ audio deferred; annotations not started |
-| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 48 backend tests** |
+| **Accounts, TOTP MFA, orgs/teams with roles** (`backend/`: axum + SQLite; opaque bearer tokens, Argon2, TOTP replay + attempt caps, rotation that keeps the session window, MFA enrollment revokes older sessions) | ✅ **M4 slice, 54 backend tests** |
 | **Account client**: login (incl. TOTP step), keychain-backed token, `/me`, single-use token rotation, configurable server URL | ✅ **M4 slice, Account page + client probe** |
-| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session. *The server registering itself is deferred to the relay* | ✅ **M4 slice, 27 device tests** |
+| **Cloud device registry**: owned devices + per-user `view`/`control` grants, each bound to one team, team UI on the Account page, view-only sharing enforced in the session. The server registers *itself*, so an entry is a reachable identity and not a typed-in host:port | ✅ **M4 slice, 28 device tests** |
 | **Relay**: a public service that pairs two byte streams, pairing tickets signed by the account backend, RFB tunnelled over WebSocket | ✅ **M4 slice — the service, the tickets and the client transport are all done; both ends dial out, so no port is opened** |
-| E2E | ⏳ M4 |
+| E2E | ⏳ not started — the relay forwards opaque bytes, so a channel *can* be encrypted end to end; the grant still does not reach the host |
 
 `connect_device` is a stub that redirects callers to `vnc_connect` — sessions open
 by host and port, not by stored device id alone.

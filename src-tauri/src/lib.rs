@@ -127,7 +127,7 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         platform: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        engine: "rfb-core (M0 shell — viewer engine lands in M1)".into(),
+        engine: "rfb-core (RFB 3.8 viewer + server, MunnaVNC relay)".into(),
     }
 }
 
