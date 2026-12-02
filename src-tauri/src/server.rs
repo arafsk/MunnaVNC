@@ -29,8 +29,19 @@ pub struct ServerStatus {
     pub relay_channel: Option<String>,
 }
 
-fn status_of(state: &ServerState) -> ServerStatus {
-    ServerStatus {
+/// Whether an error is just a closed connection rather than a real fault.
+///
+/// A relay offer that nobody joined expires, and a viewer leaving looks the
+/// same. Neither is worth showing as the server's last error.
+fn is_disconnect(message: &str) -> bool {
+    message.contains("early eof")
+        || message.contains("Connection reset")
+        || message.contains("failed to fill whole buffer")
+        || message.contains("connection closed")
+        || message.contains("the relay closed the channel")
+}
+
+fn status_of(state: &ServerState) -> ServerStatus {    ServerStatus {
         running: state.running.load(Ordering::Relaxed),
         port: state.port.load(Ordering::Relaxed),
         clients: state.clients.load(Ordering::Relaxed),
@@ -303,6 +314,15 @@ async fn serve_over_relay(
         let capture = factory();
         rfb_server::serve_client(stream, opts.clone(), capture, state.clone()).await;
 
+        // An offer that nobody joined expires after a few minutes, and a
+        // viewer leaving looks the same. Neither is a fault worth showing.
+        {
+            let mut last_error = state.last_error.lock().unwrap_or_else(|e| e.into_inner());
+            if last_error.as_deref().is_some_and(is_disconnect) {
+                *last_error = None;
+            }
+        }
+
         if !state.running.load(Ordering::Relaxed) {
             break;
         }
@@ -345,4 +365,26 @@ pub fn server_downloads(ctl: State<'_, ServerCtl>) -> Vec<String> {
         .iter()
         .map(|p| p.display().to_string())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_connection_is_not_a_fault() {
+        // An offer nobody joined expires, and a viewer leaving looks the
+        // same. Neither belongs in "last error".
+        assert!(is_disconnect("handshake: early eof"));
+        assert!(is_disconnect("handshake: Connection reset by peer"));
+        assert!(is_disconnect("handshake: failed to fill whole buffer"));
+        assert!(is_disconnect("client: the relay closed the channel"));
+    }
+
+    #[test]
+    fn a_real_fault_stays_a_fault() {
+        assert!(!is_disconnect("handshake: bad client version: \"nope\""));
+        assert!(!is_disconnect("capture size failed"));
+        assert!(!is_disconnect("client failed VNC authentication"));
+    }
 }
