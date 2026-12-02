@@ -10,9 +10,14 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@opencode/sdk": "^2.4.3",
+    "@parcel/watcher": "^2.5.1",
     "@tauri-apps/api": "~2.12.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2",
+    "fsevents": "^2.3.3",
+    "ls": "^0.2.1",
+    "node-gyp": "^13.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -23,5 +28,13 @@
     "@vitejs/plugin-react": "^6.0.2",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "^2.4.3",
+    "effect": "4.0.1"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true,
+    "@parcel/watcher@2.5.1": true
   }
 }
