@@ -2,6 +2,7 @@ pub mod cloud;
 pub mod cloud_client;
 pub mod control;
 pub mod recording;
+pub mod relay;
 pub mod rfb;
 pub mod rfb_server;
 mod server;
