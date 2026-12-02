@@ -1,5 +1,6 @@
 //! Tauri commands for the inbound (server) role.
 
+use crate::cloud::CloudState;
 use crate::control::{self, ChatMessage, ControlInbox};
 use crate::rfb_server::{self, Capture, ScreenCapture, ServerOptions, ServerState, TestPattern};
 use serde::Serialize;
@@ -21,6 +22,11 @@ pub struct ServerStatus {
     pub port: u16,
     pub clients: usize,
     pub last_error: Option<String>,
+    /// How the machine is reachable: `tcp` (a local listener) or `relay`
+    /// (both ends dial out to the relay).
+    pub mode: String,
+    /// The relay channel currently on offer, when sharing over the relay.
+    pub relay_channel: Option<String>,
 }
 
 fn status_of(state: &ServerState) -> ServerStatus {
@@ -30,6 +36,12 @@ fn status_of(state: &ServerState) -> ServerStatus {
         clients: state.clients.load(Ordering::Relaxed),
         last_error: state
             .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+        mode: state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        relay_channel: state
+            .relay_channel
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone(),
@@ -71,6 +83,8 @@ pub async fn server_start(
         .port();
 
     *ctl.state.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ctl.state.mode.lock().unwrap_or_else(|e| e.into_inner()) = "tcp".into();
+    *ctl.state.relay_channel.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let opts = ServerOptions {
         name: "MunnaVNC".into(),
         password,
@@ -123,7 +137,154 @@ pub async fn server_stop(ctl: State<'_, ServerCtl>) -> Result<ServerStatus, Stri
     if let Some(task) = task {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), task).await;
     }
+    *ctl.state.mode.lock().unwrap_or_else(|e| e.into_inner()) = "tcp".into();
+    *ctl.state.relay_channel.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(status_of(&ctl.state))
+}
+
+/// Share this machine through the relay.
+///
+/// The machine mints its own half of a channel through the account backend and
+/// dials out to the relay, so nobody has to open a port: the viewer dials out
+/// too, and the relay pairs them. The device entry in the registry is then a
+/// real reachable identity rather than a typed-in host:port.
+///
+/// The channel is good for one session: the relay drops it once the two
+/// halves are paired, so the machine offers a fresh one for the next viewer.
+#[tauri::command]
+pub async fn server_start_relay(
+    app: tauri::AppHandle,
+    ctl: State<'_, ServerCtl>,
+    device_id: String,
+    password: Option<String>,
+    view_only: bool,
+    test_pattern: bool,
+) -> Result<ServerStatus, String> {
+    // Same atomic claim as the TCP path: React StrictMode double-invokes
+    // effects, and two binds must not race.
+    if ctl
+        .state
+        .running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(status_of(&ctl.state));
+    }
+
+    // Mint the first half up front, so a misconfigured backend or relay is
+    // reported here rather than silently in the background.
+    let ticket = match crate::cloud::device_ticket(&app, &app.state::<CloudState>(), &device_id)
+        .await
+    {
+        Ok(t) => t,
+        Err(e) => {
+            ctl.state.running.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    let relay_url = match crate::cloud::relay_url(&app) {
+        Ok(u) => u,
+        Err(e) => {
+            ctl.state.running.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+
+    *ctl.state.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ctl.state.mode.lock().unwrap_or_else(|e| e.into_inner()) = "relay".into();
+    // The first channel is on offer as soon as the machine is running.
+    *ctl.state.relay_channel.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(ticket.channel.clone());
+
+    let opts = ServerOptions {
+        name: "MunnaVNC".into(),
+        password,
+        view_only,
+    };
+    let factory: Arc<dyn Fn() -> Box<dyn Capture> + Send + Sync> = if test_pattern {
+        Arc::new(|| Box::new(TestPattern::default()) as Box<dyn Capture>)
+    } else {
+        Arc::new(|| Box::new(ScreenCapture) as Box<dyn Capture>)
+    };
+
+    let state = ctl.state.clone();
+    let handle = tauri::async_runtime::spawn(serve_over_relay(
+        app,
+        state.clone(),
+        device_id,
+        relay_url,
+        ticket,
+        opts,
+        factory,
+    ));
+    *ctl.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+
+    let mut s = status_of(&ctl.state);
+    s.running = true;
+    Ok(s)
+}
+
+/// Keep offering a channel until the server is stopped.
+///
+/// Each session uses one channel, so a new one is minted for the next
+/// viewer. The device half dials out and waits at the relay; the RFB
+/// handshake simply blocks until somebody joins.
+async fn serve_over_relay(
+    app: tauri::AppHandle,
+    state: Arc<ServerState>,
+    device_id: String,
+    relay_url: String,
+    first: crate::cloud_client::RelayTicket,
+    opts: ServerOptions,
+    factory: Arc<dyn Fn() -> Box<dyn Capture> + Send + Sync>,
+) {
+    state.running.store(true, Ordering::Relaxed);
+    let mut ticket = first;
+    loop {
+        if !state.running.load(Ordering::Relaxed) {
+            break;
+        }
+
+        *state.relay_channel.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(ticket.channel.clone());
+
+        let url = match crate::relay::channel_url(&relay_url, &ticket.channel, &ticket.ticket) {
+            Ok(u) => u,
+            Err(e) => {
+                state.fail(format!("relay: {e}"));
+                break;
+            }
+        };
+        let stream = match crate::relay::RelayStream::connect(&url).await {
+            Ok(s) => s,
+            Err(e) => {
+                state.fail(format!("relay: {e}"));
+                break;
+            }
+        };
+
+        // Serve the session over the paired channel. The handshake blocks
+        // here until a viewer joins, which is exactly what should happen.
+        let capture = factory();
+        rfb_server::serve_client(stream, opts.clone(), capture, state.clone()).await;
+
+        if !state.running.load(Ordering::Relaxed) {
+            break;
+        }
+
+        // The channel is used up; offer the next one.
+        ticket = match crate::cloud::device_ticket(&app, &app.state::<CloudState>(), &device_id)
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                state.fail(format!("relay: {e}"));
+                break;
+            }
+        };
+    }
+    *state.relay_channel.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    state.running.store(false, Ordering::Relaxed);
 }
 
 #[tauri::command]

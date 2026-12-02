@@ -186,6 +186,10 @@ pub struct ServerState {
     pub last_error: Mutex<Option<String>>,
     pub failed_auths: AtomicUsize,
     pub locked_until: Mutex<Option<Instant>>,
+    /// How the machine is reachable: `tcp` or `relay`.
+    pub mode: Mutex<String>,
+    /// The relay channel currently on offer.
+    pub relay_channel: Mutex<Option<String>>,
 }
 
 impl ServerState {

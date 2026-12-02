@@ -307,6 +307,7 @@ pub fn run() {
             vnc::file_send,
             vnc::file_send_path,
             server::server_start,
+            server::server_start_relay,
             server::server_stop,
             server::server_status,
             server::chat_history,

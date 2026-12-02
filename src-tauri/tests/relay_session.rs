@@ -155,8 +155,87 @@ async fn a_viewer_reaches_a_shared_machine_through_the_relay() {
 }
 
 #[tokio::test]
-async fn somebody_without_a_grant_cannot_get_a_viewer_half() {
+async fn the_machine_offers_a_fresh_channel_for_the_next_viewer() {
+    use tokio::io::AsyncReadExt;
+
     let backend = start_backend().await;
+    let relay = start_relay().await;
+    let client = Client::new(&backend).unwrap();
+
+    let alice = signup(&backend, "alice@example.com").await;
+    let bob = signup(&backend, "bob@example.com").await;
+    let team = client.create_team(&alice, "Studio").await.unwrap();
+    client
+        .add_team_member(&alice, &team.id, "bob@example.com", None)
+        .await
+        .unwrap();
+    let device = client
+        .create_device(&alice, "Studio Mac", "192.168.1.10", 5900)
+        .await
+        .unwrap();
+    client
+        .share_device(
+            &alice,
+            &device.id,
+            "bob@example.com",
+            "control",
+            Some(&team.id),
+        )
+        .await
+        .unwrap();
+
+    // Two sessions, the way the machine offers them: a channel, a viewer, and
+    // then a fresh channel for whoever comes next.
+    let mut channels = Vec::new();
+    for round in 0..2 {
+        let offer = client.relay_offer(&alice, &device.id).await.unwrap();
+        channels.push(offer.channel.clone());
+
+        let device_stream =
+            RelayStream::connect(&channel_url(&relay, &offer.channel, &offer.ticket).unwrap())
+                .await
+                .unwrap();
+        let state = Arc::new(rfb_server::ServerState::default());
+        state.running.store(true, Ordering::Relaxed);
+        let opts = rfb_server::ServerOptions {
+            name: "Studio Mac".into(),
+            password: None,
+            view_only: true,
+        };
+        tokio::spawn(async move {
+            let capture = Box::new(rfb_server::TestPattern::default());
+            rfb_server::serve_client(device_stream, opts, capture, state).await;
+        });
+
+        // The viewer asks for the half of the channel that is on offer.
+        let viewer = client.relay_ticket(&bob, &device.id).await.unwrap();
+        assert_eq!(viewer.channel, offer.channel);
+        let mut viewer_stream =
+            RelayStream::connect(&channel_url(&relay, &viewer.channel, &viewer.ticket).unwrap())
+                .await
+                .unwrap();
+
+        let mut buf = [0u8; 12];
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            viewer_stream.read_exact(&mut buf),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("round {round}: the machine should greet over the relay"))
+        .unwrap();
+        assert_eq!(&buf, b"RFB 003.008\n");
+
+        // The viewer leaves; the channel is used up.
+        drop(viewer_stream);
+    }
+
+    // Each session gets its own channel, so a ticket that leaks cannot be
+    // replayed into a second session.
+    assert_ne!(channels[0], channels[1]);
+}
+
+#[tokio::test]
+async fn somebody_without_a_grant_cannot_get_a_viewer_half() {    let backend = start_backend().await;
     let client = Client::new(&backend).unwrap();
 
     let alice = signup(&backend, "alice@example.com").await;
