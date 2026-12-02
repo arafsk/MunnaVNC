@@ -99,11 +99,16 @@ answer to the two relay endpoints gains a `control` object.
 
 ## What is still open
 
-- **E2E (issue #6)** — the relay forwards opaque bytes, so a channel can be
+Phase 4b closed issue #5, so the relay phase is done. What is left on the
+board:
+
+- **#6 — E2E.** The relay forwards opaque bytes, so a channel can be
   encrypted end to end without changing it. The grant still does not reach
   the host: the RFB server on the device side does not know who is on the
-  other end.
-- **Audio (issues #2, #10)** — untouched.
+  other end. This is the natural next phase, and it is the one the relay's
+  design was made for.
+- **#2 and #10 — audio** (M3 completion). Untouched.
+- **#7 — polish, WebAuthn, cross-platform release.**
 - **The Windows CI does not run the new relay tests.** `test.yml` runs
   `cargo test --lib` on Windows because `rfb_live` needs python3, but the
   relay tests are plain Rust and would run there. Tightening that means
@@ -159,6 +164,8 @@ Both suites pull the `relay/` and `backend/` crates in as dev-dependencies of
 - **2026-12-02** — Two things fixed after the first cut: an expired offer is
   no longer reported as a server fault (`cc4c361`), and the docs were brought
   in line (`d3119a5`).
+- **2026-12-02** — Issue #5 closed with a summary of the phase, including the
+  control-channel decision. The next phase is #6 (E2E).
 
 ## Where the work is
 
