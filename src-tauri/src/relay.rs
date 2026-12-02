@@ -75,20 +75,29 @@ impl RelayStream {
 /// The channel and the ticket go in the query string, because that is the
 /// shape the relay serves (`GET /ws?channel=<id>&ticket=<signed>`).
 pub fn channel_url(relay_url: &str, channel: &str, ticket: &str) -> Result<String, String> {
-    let base = relay_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Err("the relay URL is empty".into());
-    }
-    if !(base.starts_with("ws://") || base.starts_with("wss://")) {
-        return Err(format!(
-            "the relay URL must start with ws:// or wss:// (got {base})"
-        ));
-    }
+    let base = normalize_relay_url(relay_url)?;
     Ok(format!(
         "{base}/ws?channel={}&ticket={}",
         encode(channel),
         encode(ticket)
     ))
+}
+
+/// Trim and validate a relay URL, dropping any trailing slash.
+///
+/// The relay is meant to run behind TLS, so `wss://` is a first-class
+/// scheme here rather than an afterthought.
+pub fn normalize_relay_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("the relay URL is empty".into());
+    }
+    if !(trimmed.starts_with("ws://") || trimmed.starts_with("wss://")) {
+        return Err(format!(
+            "the relay URL must start with ws:// or wss:// (got {trimmed})"
+        ));
+    }
+    Ok(trimmed.to_string())
 }
 
 /// Percent-encode a query-string value.
