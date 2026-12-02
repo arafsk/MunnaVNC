@@ -69,3 +69,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
+          # The action picks the package manager from the lockfiles it finds,
+          # and it looks for bun before npm - so the bun.lock in this repo
+          # would send it to a bun that is not installed on the runner. This
+          # project builds with npm, so say so.
+          tauriScript: npm run tauri
