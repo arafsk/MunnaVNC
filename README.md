@@ -181,6 +181,10 @@ cd src-tauri && cargo test --lib keychain_round_trip -- --ignored
 - **Storage** is plain JSON under the Tauri app-data directory; moving to SQLite
   is a drop-in change behind the same command surface.
 
+## Licence
+
+MIT — see [LICENSE](LICENSE).
+
 ## Trademark note
 
 MunnaVNC is an independent project. VNC® and RealVNC® are trademarks of RealVNC

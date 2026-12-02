@@ -2,7 +2,9 @@
 name = "munnavnc"
 version = "0.1.0"
 description = "MunnaVNC — cross-platform VNC client and server"
-authors = ["you"]
+authors = ["MunnaVNC contributors"]
+license = "MIT"
+repository = "https://github.com/arafsk/MunnaVNC"
 edition = "2024"
 
 [lib]
