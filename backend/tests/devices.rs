@@ -754,6 +754,67 @@ async fn the_owner_offers_a_relay_session_and_the_viewer_gets_the_other_half() {
 }
 
 #[tokio::test]
+async fn a_session_comes_with_a_control_channel_of_its_own() {
+    let app = test_app().await;
+    let alice = signup(&app, "alice@example.com").await;
+    let bob = signup(&app, "bob@example.com").await;
+    let org = create_org(&app, &alice, "Studio").await;
+    add_member(&app, &alice, &org, "bob@example.com").await;
+    let device = create_device(&app, &alice, "Studio Mac").await;
+    let device_id = device["id"].as_str().unwrap();
+    share(&app, &alice, device_id, "bob@example.com", "view").await;
+
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay"),
+            Some(&alice),
+            None,
+        ))
+        .await
+        .unwrap();
+    let offer = body_json(res).await;
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            &format!("/devices/{device_id}/relay/ticket"),
+            Some(&bob),
+            None,
+        ))
+        .await
+        .unwrap();
+    let viewer = body_json(res).await;
+
+    let channel = offer["channel"].as_str().unwrap().to_string();
+    let control_channel = format!("{channel}:control");
+
+    // Chat and file transfer ride their own channel, so the RFB path carries
+    // nothing but RFB. The two halves of it meet on the same channel.
+    assert_eq!(viewer["control"]["channel"], control_channel);
+    assert_eq!(offer["control"]["side"], "device");
+    assert_eq!(viewer["control"]["side"], "viewer");
+
+    for (ticket, side) in [
+        (
+            offer["control"]["ticket"].as_str().unwrap(),
+            munnavnc_ticket::Side::Device,
+        ),
+        (
+            viewer["control"]["ticket"].as_str().unwrap(),
+            munnavnc_ticket::Side::Viewer,
+        ),
+    ] {
+        let payload =
+            munnavnc_ticket::verify(ticket, RELAY_KEY, now_seconds()).expect("valid ticket");
+        assert_eq!(payload.channel, control_channel);
+        assert_eq!(payload.side, side);
+        assert_eq!(payload.device, device_id);
+    }
+}
+
+#[tokio::test]
 async fn only_the_owner_or_a_grantee_gets_a_relay_ticket() {
     let app = test_app().await;
     let alice = signup(&app, "alice@example.com").await;

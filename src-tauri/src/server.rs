@@ -208,6 +208,12 @@ pub async fn server_start_relay(
     };
 
     let state = ctl.state.clone();
+    // Chat and file transfer land in the same place as they do over TCP.
+    let downloads = app
+        .path()
+        .download_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("MunnaVNC");
     let handle = tauri::async_runtime::spawn(serve_over_relay(
         app,
         state.clone(),
@@ -216,6 +222,8 @@ pub async fn server_start_relay(
         ticket,
         opts,
         factory,
+        ctl.inbox.clone(),
+        downloads,
     ));
     *ctl.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
 
@@ -234,21 +242,23 @@ async fn serve_over_relay(
     state: Arc<ServerState>,
     device_id: String,
     relay_url: String,
-    first: crate::cloud_client::RelayTicket,
+    first: crate::cloud_client::RelaySession,
     opts: ServerOptions,
     factory: Arc<dyn Fn() -> Box<dyn Capture> + Send + Sync>,
+    inbox: Arc<ControlInbox>,
+    downloads: std::path::PathBuf,
 ) {
     state.running.store(true, Ordering::Relaxed);
-    let mut ticket = first;
+    let mut session = first;
     loop {
         if !state.running.load(Ordering::Relaxed) {
             break;
         }
 
         *state.relay_channel.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(ticket.channel.clone());
+            Some(session.channel.clone());
 
-        let url = match crate::relay::channel_url(&relay_url, &ticket.channel, &ticket.ticket) {
+        let url = match crate::relay::channel_url(&relay_url, &session.channel, &session.ticket) {
             Ok(u) => u,
             Err(e) => {
                 state.fail(format!("relay: {e}"));
@@ -263,6 +273,31 @@ async fn serve_over_relay(
             }
         };
 
+        // Chat and file transfer ride a channel of their own. The device half
+        // dials out and waits at the relay, so the viewer can arrive later.
+        if let Some(half) = session.control.as_ref() {
+            let url = crate::relay::channel_url(&relay_url, &half.channel, &half.ticket).ok();
+            match url {
+                Some(url) => match crate::relay::RelayStream::connect(&url).await {
+                    Ok(stream) => {
+                        let inbox = inbox.clone();
+                        let downloads = downloads.clone();
+                        tokio::spawn(async move {
+                            control::serve_control(
+                                stream,
+                                inbox,
+                                downloads,
+                                "relay".to_string(),
+                            )
+                            .await;
+                        });
+                    }
+                    Err(e) => state.fail(format!("relay control channel: {e}")),
+                },
+                None => {}
+            }
+        }
+
         // Serve the session over the paired channel. The handshake blocks
         // here until a viewer joins, which is exactly what should happen.
         let capture = factory();
@@ -273,7 +308,7 @@ async fn serve_over_relay(
         }
 
         // The channel is used up; offer the next one.
-        ticket = match crate::cloud::device_ticket(&app, &app.state::<CloudState>(), &device_id)
+        session = match crate::cloud::device_ticket(&app, &app.state::<CloudState>(), &device_id)
             .await
         {
             Ok(t) => t,

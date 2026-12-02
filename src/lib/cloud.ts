@@ -6,7 +6,7 @@ import type {
   DevicePermission,
   DeviceShare,
   LoginOutcome,
-  RelayTicket,
+  RelaySession,
   SessionOutcome,
   Team,
   TeamDetail,
@@ -78,14 +78,14 @@ export const cloud = {
    * The owner only. The backend rotates the channel every time, so a channel
    * is good for one session.
    */
-  relayOffer: (id: string) => invoke<RelayTicket>("cloud_relay_offer", { id }),
+  relayOffer: (id: string) => invoke<RelaySession>("cloud_relay_offer", { id }),
 
   /**
    * The viewer half of a relay session.
    *
    * Only somebody with a live grant gets one: the grant is the permission.
    */
-  relayTicket: (id: string) => invoke<RelayTicket>("cloud_relay_ticket", { id }),
+  relayTicket: (id: string) => invoke<RelaySession>("cloud_relay_ticket", { id }),
 
   // --- teams ---
 

@@ -541,6 +541,49 @@ struct RelayTicket {
     expires_at: i64,
 }
 
+/// The answer to a pairing request: the session's own half, and the control
+/// half beside it.
+///
+/// Chat and file transfer are a separate stream from the screen, so they get
+/// their own channel: the RFB path then carries nothing but RFB. The control
+/// channel id is derived from the session's channel, so the backend still
+/// stores exactly one channel per device.
+#[derive(Serialize)]
+struct RelaySession {
+    /// The session's own half, at the top level where it has always been.
+    #[serde(flatten)]
+    rfb: RelayTicket,
+    /// The control half: chat and file transfer.
+    control: RelayTicket,
+}
+
+/// The channel the control stream of a session meets on.
+fn control_channel(channel: &str) -> String {
+    format!("{channel}:control")
+}
+
+/// Mint one half of a channel.
+fn mint_half(
+    key: &[u8],
+    channel: &str,
+    side: munnavnc_ticket::Side,
+    device: &str,
+    expires_at: i64,
+) -> RelayTicket {
+    let payload = munnavnc_ticket::TicketPayload {
+        channel: channel.to_string(),
+        side,
+        device: device.to_string(),
+        exp: expires_at,
+    };
+    RelayTicket {
+        channel: channel.to_string(),
+        ticket: munnavnc_ticket::sign(&payload, key),
+        side: side.as_str().to_string(),
+        expires_at,
+    }
+}
+
 /// The key the relay signs with, or a clear reason there is none.
 fn relay_key(state: &AppState) -> Result<&[u8], ApiError> {
     state.relay_key.as_deref().ok_or_else(|| {
@@ -560,7 +603,7 @@ async fn relay_offer(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<RelayTicket>, ApiError> {
+) -> Result<Json<RelaySession>, ApiError> {
     let owner = auth::authenticate(&state, &headers).await?;
     require_owner(&state.pool, &id, &owner.id).await?;
     let key = relay_key(&state)?;
@@ -584,11 +627,20 @@ async fn relay_offer(
         exp: expires_at,
     };
 
-    Ok(Json(RelayTicket {
-        channel,
-        ticket: munnavnc_ticket::sign(&payload, key),
-        side: "device".into(),
-        expires_at,
+    Ok(Json(RelaySession {
+        rfb: RelayTicket {
+            channel: channel.clone(),
+            ticket: munnavnc_ticket::sign(&payload, key),
+            side: "device".into(),
+            expires_at,
+        },
+        control: mint_half(
+            key,
+            &control_channel(&channel),
+            munnavnc_ticket::Side::Device,
+            &id,
+            expires_at,
+        ),
     }))
 }
 
@@ -600,7 +652,7 @@ async fn relay_ticket(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<RelayTicket>, ApiError> {
+) -> Result<Json<RelaySession>, ApiError> {
     let user = auth::authenticate(&state, &headers).await?;
     let key = relay_key(&state)?;
 
@@ -645,10 +697,19 @@ async fn relay_ticket(
         exp: expires_at,
     };
 
-    Ok(Json(RelayTicket {
-        channel,
-        ticket: munnavnc_ticket::sign(&payload, key),
-        side: "viewer".into(),
-        expires_at,
+    Ok(Json(RelaySession {
+        rfb: RelayTicket {
+            channel: channel.clone(),
+            ticket: munnavnc_ticket::sign(&payload, key),
+            side: "viewer".into(),
+            expires_at,
+        },
+        control: mint_half(
+            key,
+            &control_channel(&channel),
+            munnavnc_ticket::Side::Viewer,
+            &id,
+            expires_at,
+        ),
     }))
 }

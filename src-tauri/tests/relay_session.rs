@@ -235,6 +235,88 @@ async fn the_machine_offers_a_fresh_channel_for_the_next_viewer() {
 }
 
 #[tokio::test]
+async fn chat_rides_the_relay_on_a_channel_of_its_own() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let backend = start_backend().await;
+    let relay = start_relay().await;
+    let client = Client::new(&backend).unwrap();
+
+    let alice = signup(&backend, "alice@example.com").await;
+    let bob = signup(&backend, "bob@example.com").await;
+    let team = client.create_team(&alice, "Studio").await.unwrap();
+    client
+        .add_team_member(&alice, &team.id, "bob@example.com", None)
+        .await
+        .unwrap();
+    let device = client
+        .create_device(&alice, "Studio Mac", "192.168.1.10", 5900)
+        .await
+        .unwrap();
+    client
+        .share_device(
+            &alice,
+            &device.id,
+            "bob@example.com",
+            "control",
+            Some(&team.id),
+        )
+        .await
+        .unwrap();
+
+    // One call mints both halves of the session: the screen and the chat.
+    let offer = client.relay_offer(&alice, &device.id).await.unwrap();
+    let viewer = client.relay_ticket(&bob, &device.id).await.unwrap();
+    let device_control = offer.control.expect("a control half");
+    let viewer_control = viewer.control.expect("a control half");
+    assert_eq!(device_control.channel, viewer_control.channel);
+    assert_ne!(device_control.channel, offer.channel);
+
+    // The machine serves the control channel over the relay.
+    let device_stream = RelayStream::connect(
+        &channel_url(&relay, &device_control.channel, &device_control.ticket).unwrap(),
+    )
+    .await
+    .unwrap();
+    let inbox = Arc::new(munnavnc_lib::control::ControlInbox::default());
+    let downloads = std::env::temp_dir().join("munnavnc-relay-test");
+    let serve_inbox = inbox.clone();
+    let serve_downloads = downloads.clone();
+    tokio::spawn(async move {
+        munnavnc_lib::control::serve_control(
+            device_stream,
+            serve_inbox,
+            serve_downloads,
+            "relay".into(),
+        )
+        .await;
+    });
+
+    // The viewer opens the other half and says something.
+    let viewer_stream = RelayStream::connect(
+        &channel_url(&relay, &viewer_control.channel, &viewer_control.ticket).unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut control = munnavnc_lib::control::ControlClient::from_stream(Box::new(viewer_stream));
+    control.chat("hello over the relay").await.unwrap();
+
+    // The machine hears it.
+    let mut got = None;
+    for _ in 0..100 {
+        if let Some(message) = inbox.chat.lock().unwrap().first().cloned() {
+            got = Some(message);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let message = got.expect("the chat should arrive over the relay");
+    assert_eq!(message.text, "hello over the relay");
+    assert!(!message.mine);
+}
+
+#[tokio::test]
 async fn somebody_without_a_grant_cannot_get_a_viewer_half() {    let backend = start_backend().await;
     let client = Client::new(&backend).unwrap();
 

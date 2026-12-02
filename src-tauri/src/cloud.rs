@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::cloud_client::{
-    Client, CloudDevice, CloudError, DeviceShare, LoginResult, RelayTicket, Team, TeamDetail,
+    Client, CloudDevice, CloudError, DeviceShare, LoginResult, RelaySession, Team, TeamDetail,
     TeamMember, User, normalize_base_url,
 };
 use crate::relay::{DEFAULT_RELAY_URL, normalize_relay_url};
@@ -551,7 +551,7 @@ pub(crate) async fn viewer_ticket(
     app: &AppHandle,
     state: &CloudState,
     device_id: &str,
-) -> Result<RelayTicket, String> {
+) -> Result<RelaySession, String> {
     let (url, client, token) = signed_in(app, state)?;
     client
         .relay_ticket(&token, device_id)
@@ -565,7 +565,7 @@ pub(crate) async fn device_ticket(
     app: &AppHandle,
     state: &CloudState,
     device_id: &str,
-) -> Result<RelayTicket, String> {
+) -> Result<RelaySession, String> {
     let (url, client, token) = signed_in(app, state)?;
     client
         .relay_offer(&token, device_id)
@@ -580,7 +580,7 @@ pub async fn cloud_relay_offer(
     app: AppHandle,
     state: State<'_, CloudState>,
     id: String,
-) -> Result<RelayTicket, String> {
+) -> Result<RelaySession, String> {
     let (url, client, token) = signed_in(&app, &state)?;
     client
         .relay_offer(&token, &id)
@@ -594,7 +594,7 @@ pub async fn cloud_relay_ticket(
     app: AppHandle,
     state: State<'_, CloudState>,
     id: String,
-) -> Result<RelayTicket, String> {
+) -> Result<RelaySession, String> {
     let (url, client, token) = signed_in(&app, &state)?;
     client
         .relay_ticket(&token, &id)

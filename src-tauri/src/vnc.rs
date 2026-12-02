@@ -248,9 +248,9 @@ pub async fn vnc_connect_relay(
     device_id: String,
     password: Option<String>,
 ) -> Result<VncStatus, String> {
-    let ticket = crate::cloud::viewer_ticket(&app, &cloud, &device_id).await?;
+    let session = crate::cloud::viewer_ticket(&app, &cloud, &device_id).await?;
     let relay_url = crate::cloud::relay_url(&app)?;
-    let url = crate::relay::channel_url(&relay_url, &ticket.channel, &ticket.ticket)?;
+    let url = crate::relay::channel_url(&relay_url, &session.channel, &session.ticket)?;
 
     let stream = tokio::time::timeout(
         Duration::from_secs(15),
@@ -260,8 +260,27 @@ pub async fn vnc_connect_relay(
     .map_err(|_| format!("Connecting to the relay at {relay_url} timed out after 15s"))?
     .map_err(|e| e.to_string())?;
 
+    // Chat and file transfer ride a channel of their own, so the screen path
+    // carries nothing but the screen. Best effort: a session without chat is
+    // still a session.
+    let control_client = match session.control.as_ref() {
+        Some(half) => {
+            let url = crate::relay::channel_url(&relay_url, &half.channel, &half.ticket)?;
+            match tokio::time::timeout(
+                Duration::from_secs(15),
+                crate::relay::RelayStream::connect(&url),
+            )
+            .await
+            {
+                Ok(Ok(stream)) => Some(ControlClient::from_stream(Box::new(stream))),
+                Ok(Err(_)) | Err(_) => None,
+            }
+        }
+        None => None,
+    };
+
     let client = handshake_over(stream, password).await?;
-    start_session(app, &sessions, id, client, None)
+    start_session(app, &sessions, id, client, control_client)
 }
 
 #[tauri::command]

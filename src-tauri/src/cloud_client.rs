@@ -77,13 +77,13 @@ pub struct TeamDetail {
     pub members: Vec<TeamMember>,
 }
 
-/// One half of a relay pairing ticket.
+/// One half of a relay channel.
 ///
 /// The backend mints these; the relay only verifies them. The backend speaks
 /// snake_case, so the Tauri IPC layer serialises camelCase.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all(serialize = "camelCase"))]
-pub struct RelayTicket {
+pub struct RelayHalf {
     /// The channel both sides of the session meet on.
     pub channel: String,
     /// The signed ticket that opens one half of the channel.
@@ -92,6 +92,26 @@ pub struct RelayTicket {
     pub side: String,
     /// Unix seconds after which the ticket is dead.
     pub expires_at: i64,
+}
+
+/// A relay session: the session's own half, and the control half beside it.
+///
+/// Chat and file transfer are a separate stream from the screen, so they get
+/// their own channel: the RFB path then carries nothing but RFB.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct RelaySession {
+    /// The channel the session itself meets on.
+    pub channel: String,
+    /// The signed ticket that opens this half of the channel.
+    pub ticket: String,
+    /// Which half this ticket opens: `device` or `viewer`.
+    pub side: String,
+    /// Unix seconds after which the ticket is dead.
+    pub expires_at: i64,
+    /// The control half of the same session, when the backend mints one.
+    #[serde(default)]
+    pub control: Option<RelayHalf>,
 }
 
 /// Result of the password step of login.
@@ -419,7 +439,7 @@ impl Client {
     ///
     /// The backend rotates the channel every time, so a channel is good for
     /// one session and a ticket that leaks cannot be replayed into a second.
-    pub async fn relay_offer(&self, token: &str, id: &str) -> Result<RelayTicket, CloudError> {
+    pub async fn relay_offer(&self, token: &str, id: &str) -> Result<RelaySession, CloudError> {
         let resp = self
             .http
             .post(self.url(&format!("/devices/{id}/relay")))
@@ -438,7 +458,7 @@ impl Client {
         &self,
         token: &str,
         id: &str,
-    ) -> Result<RelayTicket, CloudError> {
+    ) -> Result<RelaySession, CloudError> {
         let resp = self
             .http
             .post(self.url(&format!("/devices/{id}/relay/ticket")))
@@ -659,17 +679,31 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_relay_ticket() {
+    fn parses_a_relay_session() {
         // The backend mints the ticket and speaks snake_case.
-        let raw = r#"{"channel":"c1","ticket":"sig.part","side":"viewer","expires_at":1700000000}"#;
-        let ticket: RelayTicket = serde_json::from_str(raw).unwrap();
-        assert_eq!(ticket.channel, "c1");
-        assert_eq!(ticket.ticket, "sig.part");
-        assert_eq!(ticket.side, "viewer");
-        assert_eq!(ticket.expires_at, 1_700_000_000);
+        let raw = r#"{"channel":"c1","ticket":"sig.part","side":"viewer","expires_at":1700000000,
+                       "control":{"channel":"c1:control","ticket":"ctl.part","side":"viewer",
+                                  "expires_at":1700000000}}"#;
+        let session: RelaySession = serde_json::from_str(raw).unwrap();
+        assert_eq!(session.channel, "c1");
+        assert_eq!(session.ticket, "sig.part");
+        assert_eq!(session.side, "viewer");
+        assert_eq!(session.expires_at, 1_700_000_000);
+
+        // The control half is the channel chat and file transfer ride.
+        let control = session.control.as_ref().unwrap();
+        assert_eq!(control.channel, "c1:control");
+        assert_eq!(control.ticket, "ctl.part");
 
         // The webview side sees camelCase, like every other IPC struct.
-        let json = serde_json::to_string(&ticket).unwrap();
+        let json = serde_json::to_string(&session).unwrap();
         assert!(json.contains("\"expiresAt\":1700000000"), "{json}");
+    }
+
+    #[test]
+    fn a_relay_session_without_a_control_half_still_parses() {
+        let raw = r#"{"channel":"c1","ticket":"sig.part","side":"device","expires_at":1}"#;
+        let session: RelaySession = serde_json::from_str(raw).unwrap();
+        assert!(session.control.is_none());
     }
 }
