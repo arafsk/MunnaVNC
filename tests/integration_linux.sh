@@ -15,6 +15,8 @@ export HOME=/tmp/freevnc-home
 mkdir -p "$HOME"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_SESSION_TYPE=x11
+# Container tests run against the compiled (patched) bundled TigerVNC engines.
+export FREEVNC_BUNDLED=1
 
 echo "==> Core unit tests"
 python3 -m unittest discover -s tests -p 'test_core.py' -v

@@ -102,13 +102,21 @@ if Path("/etc/ssl/openssl.cnf").is_file():
     shutil.copy2("/etc/ssl/openssl.cnf", share_dir / "openssl.cnf")
 
 tool_sources = []
-x0_real = shutil.which("X0tigervnc") or ("/usr/bin/X0tigervnc" if Path("/usr/bin/X0tigervnc").is_file() else None)
-if not x0_real:
-    raise SystemExit("ERROR: X0tigervnc binary not found (install tigervnc-scraping-server)")
-tool_sources.append(("x0vncserver", x0_real, "x0tigervnc"))
-w0_real = shutil.which("w0vncserver") or (
-    "/usr/local/bin/w0vncserver" if Path("/usr/local/bin/w0vncserver").is_file() else None
-)
+compiled_x0 = Path("/usr/local/bin/x0vncserver")
+if compiled_x0.is_file():
+    tool_sources.append(("x0vncserver", str(compiled_x0), "x0vncserver"))
+else:
+    x0_real = shutil.which("X0tigervnc") or (
+        "/usr/bin/X0tigervnc" if Path("/usr/bin/X0tigervnc").is_file() else None
+    )
+    if not x0_real:
+        raise SystemExit("ERROR: X0tigervnc binary not found (install tigervnc-scraping-server)")
+    tool_sources.append(("x0vncserver", x0_real, "x0tigervnc"))
+compiled_w0 = Path("/usr/local/bin/w0vncserver")
+if compiled_w0.is_file():
+    w0_real = str(compiled_w0)
+else:
+    w0_real = shutil.which("w0vncserver")
 if not w0_real:
     raise SystemExit("ERROR: w0vncserver binary not found (build TigerVNC 1.16.2 w0vncserver)")
 tool_sources.append(("w0vncserver", w0_real, "w0vncserver"))
@@ -117,6 +125,9 @@ for tool in ("vncpasswd", "openssl"):
     if not source:
         raise SystemExit(f"ERROR: required build tool missing: {tool}")
     tool_sources.append((tool, source, tool))
+secret_tool = shutil.which("secret-tool")
+if secret_tool:
+    tool_sources.append(("secret-tool", secret_tool, "secret-tool"))
 
 for tool, source, target_name in tool_sources:
     real_target = real_dir / target_name

@@ -3,11 +3,11 @@
 ## Test layers
 
 1. **Unit tests (`tests/test_core.py`)**
-   - config defaults/save/load, master password validation/generation, autostart file creation (temp HOME),
+   - config defaults/save/load, master password validation/generation (1–128), SHA-512 hash file creation/0600/validation, scheme selection/migration, keyring store/lookup cache/fallback, autostart file creation (temp HOME),
    - auth helpers (PAM service detection mocked, vncpasswd wrapping via fake binary),
    - network helpers (free port selection, /proc parser, connection string),
    - engine session detection and command construction (mock/monkeypatched),
-   - listen scope/blacklist flags, firewall detection, audit log 0600/permissions,
+   - listen scope/blacklist flags, TLSVnc/TLSPlain/hash-scheme command construction + `FREEVNC_MASTER_HASH_FILE`, certificate fingerprint, firewall detection, audit log 0600/permissions,
    - CLI parsing/overrides and headless start/stop mocking.
    - Run anywhere with Python 3:  
      `python3 -m unittest discover -s tests -p 'test_core.py' -v`
@@ -24,7 +24,7 @@
    - installs `tigervnc-scraping-server`, `tigervnc-viewer`, `xvfb`, `xauth`, `python3-gi`, GTK3, `openssl`;
    - starts `Xvfb :99`;
    - runs `ServerEngine` against the real TigerVNC `x0vncserver`;
-   - connects from real `vncviewer` using the generated password file and `TLSVnc`;
+   - connects from real `vncviewer` using the generated password file and `TLSVnc`, then with a long master password via `TLSPlain` (username `master`, compiled patched engine);
    - checks viewer log for successful RFB/VeNCrypt connection and server listening port;
    - checks master-password auth with `vncviewer`; validates engine stop cleans up process.
    - runs `python3 -m app --headless --port 5914 --listen localhost`, verifies loopback listener, audit log mode 0600/start/stop events, and clean SIGTERM shutdown.

@@ -9,6 +9,7 @@
 | TigerVNC `vncpasswd` | Creates TigerVNC password file from stdin (`vncpasswd -f`) | Same TigerVNC project/license. |
 | OpenSSL (`openssl`) | Generate local self-signed TLS key/certificate | Apache-style OpenSSL license; bundled binary/libs in AppImage or detected on host. |
 | Optional host firewall tools (`ufw`, `firewall-cmd`, `nft`, `iptables`) | Read-only status detection/guidance; never invoked with sudo or modified | Host system tools; not bundled. |
+| `secret-tool` (`libsecret-tools`) | Optional OS keyring (Secret Service) storage for the master password; bundled when available | LGPL-2.1+ (libsecret); not required when no D-Bus session/keyring is present. |
 | Python 3 | App runtime | PSF License. |
 | PyGObject + GTK 3 | Linux desktop UI | LGPL / GPL-compatible terms; check distribution notices. |
 | PyInstaller | Bundle Python/GTK app into onedir executable | GPL with bootloader exception. |
@@ -19,7 +20,7 @@
 - Docker / OrbStack available on this machine.
 - Debian `bookworm` container used for Linux tests and AppImage build.
 - Packages installed in test container:
-  `tigervnc-scraping-server tigervnc-viewer xvfb xauth x11-utils python3-gi gir1.2-gtk-3.0 python3-pip openssl imagemagick xdotool` (plus `pyinstaller` via pip for packaging).
+  `tigervnc-scraping-server tigervnc-viewer xvfb xauth x11-utils python3-gi gir1.2-gtk-3.0 python3-pip openssl imagemagick xdotool libcrypt-dev libsecret-tools sway dbus xdg-desktop-portal xdg-desktop-portal-wlr` (plus `pyinstaller` via pip for packaging).
 
 ## TigerVNC options used
 

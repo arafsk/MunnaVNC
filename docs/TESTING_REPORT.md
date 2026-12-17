@@ -1,133 +1,89 @@
-# Testing Report — FreeVNC Server v0.3.0 Prototype
+# Testing Report — FreeVNC Server v0.4.0 Prototype
 
 Environment: macOS arm64 host + Docker (OrbStack) Linux arm64 and x86_64 Debian bookworm containers.
 
-## Automated test results
+## Automated test results (v0.4.0)
 
 ### 1. Core unit tests (`tests/test_core.py`)
-- 45 tests, all **PASS** (macOS and Linux).
-- Covers password validation/generation, `vncpasswd -f` wrapper, PAM service detection, config persistence/permissions (0600, `listen_mode` default), autostart toggle, feature registry, network helpers/`find_free_port(host=...)`, session detection (X11/Wayland supported/backend missing/none/`FREEVNC_FORCE_X11` override), `x0vncserver` vs `w0vncserver` command construction for TLSVnc and TLSPlain/PAM, localhost `-interface 127.0.0.1` and blacklist flags, firewall detection (ufw/firewalld/none/localhost), audit log 0600/permissions, CLI parsing/overrides, headless start/SIGTERM/parent-exit handling.
+- **54 tests, all PASS** (macOS arm64 host and Linux arm64 container).
+- Existing coverage: password validation/generation, `vncpasswd -f` wrapper, PAM service detection, config persistence/permissions (0600, `listen_mode` default), autostart toggle, feature registry, network helpers/`find_free_port(host=...)`, session detection (X11/Wayland supported/backend missing/none/`FREEVNC_FORCE_X11` override), `x0vncserver` vs `w0vncserver` command construction, localhost `-interface 127.0.0.1` and blacklist flags, firewall detection (ufw/firewalld/none/localhost), audit log 0600/permissions, CLI parsing/overrides, headless start/SIGTERM/parent-exit handling.
+- New auth-hardening coverage:
+  - `validate_master_password` accepts 1–128 chars and rejects 129, newline, NUL; `generate_password` still defaults to 8 chars and validates custom lengths.
+  - `write_master_hash` writes a 0600 `$6$` SHA-512 hash via `openssl passwd -6 -stdin`; `master_hash_file_valid` requires a complete `$6$salt$86-char-hash` format.
+  - Scheme selection/migration: ≤8 chars keeps/returns `TLSVnc` + `passwd.vnc`; 9–128 chars with `FREEVNC_BUNDLED=1` selects `TLSPlain` + 0600 `master.passwd` and removes `passwd.vnc` (and vice versa); missing hash file is regenerated on ensure.
+  - Long passwords are rejected with a clear error when not bundled; engine command construction also rejects them.
+  - Keyring wrapper with mocked `app.keyring`: store sets `master_password_in_keyring` and removes plaintext from `config.json`; lookup is cached per `ConfigStore` instance; reset clears the keyring entry; store failure falls back to 0600 config.
+  - Hash-scheme engine commands: master mode uses `-SecurityTypes TLSPlain -PlainUsers master`, no `-PasswordFile`, and child env `FREEVNC_MASTER_HASH_FILE`; system mode uses `-PlainUsers tester,master` with `-PAMService`.
+  - `certificate_fingerprint` parses PEM certs, returns uppercase colon-separated SHA-256, and returns empty for invalid/missing files.
 
 ### 2. GTK UI smoke tests (`tests/test_ui_smoke.py`)
-- 6 tests, all **PASS** under Xvfb in Linux container.
-- Visits all 9 pages, verifies stack switches, Start/Stop button calls engine, Coming Soon dialog opens/closes, authentication toggle switches config (`master` ↔ `system`), master password save regenerates VNC password file, and Access scope switch persists `lan` ↔ `localhost` with audit event.
+- **7 tests, all PASS** under Xvfb `:99` in Linux arm64 container.
+- Visits all 9 pages, verifies stack switches, Start/Stop button calls engine, Coming Soon dialog opens/closes, authentication toggle switches config (`master` ↔ `system`), master password save updates password file, and Access scope switch persists `lan` ↔ `localhost` with audit event.
+- New UI test: master password entry accepts `MAX_MASTER_PASSWORD_LEN` (128); with `FREEVNC_BUNDLED=1`, saving a long password switches UI to TLSPlain / username `master`, shows the certificate SHA-256 fingerprint on Connection page, masks the password on Dashboard and reveals it via toggle.
 
 ### 3. Real TigerVNC master-password integration (`tests/integration_engine.py`)
-- **PASS** under Xvfb :99.
-- Engine starts `x0vncserver` with generated TLS cert + `passwd.vnc` on port 5911.
-- Real `vncviewer` 1.12 connects and negotiates:
-  - `Connected to host 127.0.0.1 port 5911`
-  - `Choosing security type VeNCrypt(19)`
-  - `Choosing security type TLSVnc (258)`
-  - pixel format / continuous updates
-- Engine stop releases port 5911.
+- **PASS** under Xvfb `:99` using compiled bundled engines (`FREEVNC_BUNDLED=1`).
+- Short scheme: engine starts `x0vncserver` with generated TLS cert + `passwd.vnc` on port 5911; real `vncviewer` 1.12 negotiates `Connected to host` → `VeNCrypt(19)` → `TLSVnc (258)` → pixel format/continuous updates; engine stop releases port.
+- Long scheme: engine starts with `-SecurityTypes TLSPlain -PlainUsers master` and `FREEVNC_MASTER_HASH_FILE` pointing at the 0600 SHA-512 hash on port 5916; real `vncviewer` with `VNC_USERNAME=master` and the long password negotiates `TLSPlain (259)` → pixel format; wrong password rejected; server stop releases port.
 
 ### 4. Real TigerVNC Linux `$USER` PAM integration (`tests/integration_system_auth.py`)
 - **PASS** as unprivileged user `tester` (password `testpass123`) under Xvfb.
-- Engine builds and starts:
-  ```
-  x0vncserver ... -SecurityTypes TLSPlain,TLSVnc -PAMService tigervnc -PlainUsers tester
-  ```
-- Real `vncviewer` with `VNC_USERNAME=tester VNC_PASSWORD=testpass123`:
-  - `Connected to host 127.0.0.1 port 5912`
-  - `Choosing security type VeNCrypt(19)`
-  - `Choosing security type TLSPlain (259)`
-  - proceeds to pixel format / desktop window (auth accepted).
-- Wrong password test:
-  - `Authentication failure: Authentication failure: invalid password or username`
-  - **PASS rejected**.
+- Engine builds and starts `x0vncserver ... -SecurityTypes TLSPlain,TLSVnc -PAMService tigervnc -PlainUsers tester`.
+- Real `vncviewer` with `VNC_USERNAME=tester VNC_PASSWORD=testpass123` negotiates `TLSPlain (259)` and proceeds to pixel format/desktop window.
+- Wrong password test: `Authentication failure: ... invalid password or username` — **PASS rejected**.
 
 ### 5. Real Wayland integration (`tests/integration_wayland.py`)
-- **PASS** in the Linux container as non-root user `tester` under headless Sway (`WLR_BACKENDS=headless WLR_RENDERER=pixman`, `dbus-run-session`) with `XDG_SESSION_TYPE=wayland` and `WAYLAND_DISPLAY=wayland-1`.
-- Engine command verified as `w0vncserver` with no `-display`/`-fg`/`-verbose`; shared TLS/password/port/auth flags used.
-- Real `vncviewer` connected with `VeNCrypt` → `TLSVnc`, then progressed through:
-  - `Using pixel format depth 24 (32bpp) little-endian rgb888`
-  - `Enabling continuous updates`
-- Server sent framebuffer updates (`EncodeManager: Framebuffer updates: 2`, 16 solid rects / 1.024 Mpixels), proving Wayland capture → RFB works.
-- Engine stop released port 5913.
-- Container also had `xdg-desktop-portal` + `xdg-desktop-portal-wlr` on the session bus, so `w0vncserver` verified its portal-introspection fallback path and selected native wlroots capture (`PortalProxy: Interface 'org.freedesktop.portal.RemoteDesktop' not found`).
+- **PASS** in Linux container as non-root user `tester` under headless Sway (`WLR_BACKENDS=headless WLR_RENDERER=pixman`, `dbus-run-session`) with `XDG_SESSION_TYPE=wayland` and `WAYLAND_DISPLAY=wayland-1`.
+- Engine command verified as compiled `w0vncserver` with no `-display`/`-fg`/`-verbose`; shared TLS/password/port/auth flags used.
+- Real `vncviewer` connected with `VeNCrypt` → `TLSVnc`, used pixel format/continuous updates; server sent framebuffer updates (`EncodeManager: Framebuffer updates: 2`), proving Wayland capture → RFB works; engine stop released port 5913.
+- Container had `xdg-desktop-portal` + `xdg-desktop-portal-wlr` on the session bus, verifying portal-introspection fallback to native wlroots capture.
 
-### 6. AppImage build & clean-system end-to-end test
-- Artifact: `dist/FreeVNC-Server-aarch64.AppImage` (~49 MB, SHA-256 `fe278ac90e190905acb178f6bb00095d02d7283fa2912bc7aff42138d95afd7d`).
-- Tested in a fresh `debian:bookworm` container with no Python/GTK/TigerVNC installed (only Xvfb + X11 utilities + ImageMagick + xdotool + TigerVNC viewer as the client).
-- `--version` → `FreeVNC Server 0.3.0`.
-- Launched UI under Xvfb, clicked **Start Server** via xdotool:
-  - listening on `0.0.0.0:5900` and `[::]:5900`;
-  - local TLS cert generated (bundled `openssl` + bundled `openssl.cnf`);
-  - bundled `X0tigervnc` started with wrapper;
-  - log: `Server started on port 5900 (master auth)`.
-- Connected with real `vncviewer` using generated `passwd.vnc`:
-  - `Connected to host 127.0.0.1 port 5900`
-  - `Choosing security type VeNCrypt(19)`
-  - `Choosing security type TLSVnc (258)`
-  - `Using pixel format depth 24 (32bpp) little-endian rgb888`
-### 7. AppImage system-password PAM end-to-end test
-- Ran final AppImage as non-root user `tester` (password `testpass123`) in clean Debian container under Xvfb.
-- Clicked Authentication → toggled Linux `$USER` password → clicked Start Server.
-- Config: `"auth_mode": "system"`.
-- Engine command: bundled `x0vncserver ... -SecurityTypes TLSPlain,TLSVnc -PAMService login -PlainUsers tester` (PAM service auto-detected as `login` because Debian clean container lacks `/etc/pam.d/tigervnc`).
-- Listening on `0.0.0.0:5900`.
-- Real `vncviewer` with `VNC_USERNAME=tester VNC_PASSWORD=testpass123 -SecurityTypes TLSPlain`:
-  - `Connected to host 127.0.0.1 port 5900`
-  - `Choosing security type VeNCrypt(19)`
-  - `Choosing security type TLSPlain (259)`
-  - `Using pixel format depth 24 (32bpp) little-endian rgb888` (auth accepted).
-- Wrong password with same viewer:
-  - `Authentication failure: Authentication failure: invalid password` (**PASS rejected**).
+### 6. Headless CLI smoke (`tests/integration_linux.sh`)
+- **PASS** `python3 -m app --headless --port 5914 --listen localhost` binds loopback only, writes 0600 `audit.log` (no secrets), and shuts down cleanly on SIGTERM.
 
-### 8. AppImage Wayland end-to-end test (clean container, headless Sway)
-- Fresh `debian:bookworm` container with only Xvfb/xauth/xdotool/ImageMagick + TigerVNC viewer + headless Sway/portal packages (no Python/GTK/TigerVNC server on host).
-- Ran final aarch64 AppImage as non-root `tester` under Xvfb with `XDG_SESSION_TYPE=wayland`, `WAYLAND_DISPLAY=wayland-1`, and a D-Bus session; clicked **Start Server**.
-- App log: `Starting TigerVNC engine (wayland): .../usr/bin/w0vncserver -rfbport 5900 ... -SecurityTypes TLSVnc` (bundled wrapper + libs).
-- Listening on `0.0.0.0:5900` / `[::]:5900`; `vncviewer` connected and negotiated `VeNCrypt` → `TLSVnc` → `Using pixel format depth 24 (32bpp)`.
+### 7. AppImage builds (v0.4.0)
+- `dist/FreeVNC-Server-aarch64.AppImage` (~50 MB, SHA-256 `cc0e15973e7549bc1549c70953d93f0e323a445867c06b71684b30b9c36e8f3b`).
+- `dist/FreeVNC-Server-x86_64.AppImage` (~51 MB, SHA-256 `326aaee9babb466a50c45825698fc2d793304356803e273591ae24bf01795715`).
+- Both bundles include compiled patched TigerVNC 1.16.2 `x0vncserver` + `w0vncserver` (headless-keyboard guard + TLSPlain master-hash validator), `vncpasswd`, `openssl` (+ `openssl.cnf`), and `secret-tool` with their non-glibc shared-library closure. AppRun sets `FREEVNC_BUNDLED=1`.
 
-### 9. Screenshots captured from the AppImage in the clean container
-- `docs/screenshots/dashboard.png`
-- `docs/screenshots/dashboard_running.png`
-- `docs/screenshots/connection.png`
-- `docs/screenshots/authentication.png`
-- `docs/screenshots/network.png`
-- `docs/screenshots/display.png` (Wayland backend Active card)
-- `docs/screenshots/sessions.png`
-- `docs/screenshots/logs.png`
-- `docs/screenshots/settings.png`
-- `docs/screenshots/about.png`
-- `docs/screenshots/coming_soon.png`
+### 8. Clean-container end-to-end tests (v0.4.0, both architectures)
+Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed (only Xvfb, xauth, ImageMagick, xdotool, TigerVNC viewer; plus headless Sway/portal packages for Wayland). Both aarch64 (native) and x86_64 (`--platform linux/amd64`) passed:
+- `--version` → `FreeVNC Server 0.4.0`.
+- **X11 short password:** UI **Start Server** via xdotool → bundled `x0vncserver` on port 5900 with `-SecurityTypes TLSVnc -PasswordFile .../passwd.vnc`; 0600 `config.json`/`passwd.vnc`, no `master.passwd`; real `vncviewer` with `-passwd passwd.vnc -SecurityTypes TLSVnc` negotiated `VeNCrypt` → `TLSVnc (258)` → pixel format.
+- **X11 long password:** pre-seeded config with 9–128 scheme + 0600 `master.passwd` (`$6$testsalt$…`); UI **Start Server** → bundled `x0vncserver` on port 5901 with `-SecurityTypes TLSPlain -PlainUsers master` and no `-PasswordFile`; real `vncviewer` with `VNC_USERNAME=master` + long password negotiated `TLSPlain (259)` → pixel format; wrong password produced `Authentication failure: Authentication failed` (**rejected**).
+- **Wayland long password:** non-root `tester` under Xvfb UI (`GDK_BACKEND=x11`) with headless Sway + D-Bus session (`XDG_SESSION_TYPE=wayland`, `WAYLAND_DISPLAY=wayland-1`); UI **Start Server** → bundled `w0vncserver` on port 5902 with `-SecurityTypes TLSPlain -PlainUsers master`; real `vncviewer` with `VNC_USERNAME=master` + long password negotiated `TLSPlain (259)` → pixel format. This confirms the hash validator patch works in both compiled engines, not only X11.
+- **Headless AppImage (aarch64 clean container):** `--headless --port 5915 --listen localhost` with long-password config + Xvfb printed `listening on 127.0.0.1:5915`, bundled `x0vncserver` received `-interface 127.0.0.1 -SecurityTypes TLSPlain -PlainUsers master`, wrote 0600 audit `server_started`, stopped via AppImage parent SIGTERM reparenting detection, and released the port.
+- **Keyring:** clean containers had no Secret Service daemon, so the app used the documented 0600 `config.json` fallback (`master_password_in_keyring: false`); `secret-tool` is bundled in both AppImages. Secret Service store/lookup/reset/caching is verified via mocked unit tests.
 
-### 10. x86_64 AppImage build and verification
-- Built `dist/FreeVNC-Server-x86_64.AppImage` (~51 MB) using an amd64 Debian bookworm builder container (`PLATFORM=linux/amd64 ./packaging/build_appimage.sh`). SHA-256: `146c2c93c112d4800d714025b6baf72e2593a7d73d6263adbddc382cbfce1960`.
-- Full Linux test suite ran inside x86_64 builder container: 45 core unit tests pass, 6 UI smoke tests pass, headless CLI loopback/audit/SIGTERM smoke pass, real TigerVNC master-password TLSVnc connection pass, Linux `$USER` PAM TLSPlain connection + wrong-password rejection pass, and real Wayland `w0vncserver` headless-Sway TLSVnc connection pass.
-- Clean x86_64 `debian:bookworm` container end-to-end tests:
-  - `--version` → `FreeVNC Server 0.3.0`
-  - UI **Start Server** click → bundled OpenSSL generated TLS cert, bundled `X0tigervnc` listened on `0.0.0.0:5900`; real `vncviewer` connected with `VeNCrypt` → `TLSVnc` → `Using pixel format depth 24 (32bpp)`.
-  - Wayland: UI under Xvfb with `XDG_SESSION_TYPE=wayland` + headless Sway + D-Bus session; **Start Server** launched bundled `w0vncserver` on port 5900; real `vncviewer` connected with `VeNCrypt` → `TLSVnc` → `Using pixel format depth 24 (32bpp)`.
-  - Headless: `--headless --port 5915 --listen localhost` printed loopback summary, wrote 0600 audit log, stopped on AppImage parent SIGTERM via reparenting detection, and released the port.
-- aarch64 AppImage SHA-256: `fe278ac90e190905acb178f6bb00095d02d7283fa2912bc7aff42138d95afd7d`.
+### 9. Screenshots captured from the aarch64 AppImage in the clean container
+- `docs/screenshots/dashboard.png`, `dashboard_running.png`, `connection.png` (shows certificate SHA-256 fingerprint + Copy Fingerprint), `authentication.png` (1–128 char copy + keyring/fallback note).
+- Existing screenshots retained: `network.png`, `display.png`, `sessions.png`, `logs.png`, `settings.png`, `about.png`, `coming_soon.png`.
 
-### 11. v0.3 hardening verification
-- **Unit tests:** 45 pass on macOS and Linux (firewall detection mocked for ufw active/permission-denied, firewalld running, no tools, localhost no-rule; audit append/0600/tail/clear; CLI overrides + headless failure/signal/reparenting tests).
-- **Linux suite:** 45 core + 6 UI smoke tests pass; headless CLI smoke (`python3 -m app --headless --port 5914 --listen localhost`) binds `127.0.0.1:5914` only, writes 0600 `audit.log` with `cli_port_override`/`cli_listen_override`/`server_started`/`server_stopped` (no secrets), and cleanly shuts down on SIGTERM.
-- **Config flags verified in real TigerVNC logs:** X11 and Wayland engines received `-BlacklistThreshold 5 -BlacklistTimeout 30`; localhost mode added `-interface 127.0.0.1` and listened only on loopback.
-- **AppImage headless:** `--headless --port 5915 --listen localhost` worked via AppImage (`--appimage-extract-and-run`); audit log 0600, loopback-only listener; killing the AppImage parent PID triggers reparenting detection, stops the engine, writes `server_stopped`, and releases the port (AppImage runtime does not forward SIGTERM to its child).
-- **Firewall diagnostics:** unit-tested with mocked host tools; real container had no ufw/firewalld and correctly showed the generic no-firewall guidance.
-- **Note:** live ufw/firewalld command execution was not tested in the container (commands are copy-only and never run by the app).
+## Historical verification (v0.1–v0.3)
+
+- v0.3.0 tested 45 core + 6 UI smoke tests, headless CLI, firewall diagnostics (mocked), localhost/blacklist flags in real TigerVNC logs, AppImage clean containers for both arches, PAM end-to-end, and headless AppImage reparenting behavior.
+- v0.2.0 added Wayland `w0vncserver` integration under headless Sway and clean-container Wayland verification.
+- v0.1.0 validated initial X11 prototype, TLSVnc master password, and AppImage packaging.
 
 ## Bugs found and fixed during testing
 
 1. **Blocking success dialog** in UI smoke test (`save_master_password` opened modal dialog) → changed success feedback to non-blocking toast.
-2. **GTK stack reset on `show_all()`** caused every page to show Dashboard content → overrode `MainWindow.show_all()` to restore requested initial page.
-3. **PyInstaller missing transitive GTK/Wayland libs** in clean container → added dependency-closure pass copying missing non-glibc libs into `_internal`.
-4. **Bundled OpenSSL missing config** (`/usr/lib/ssl/openssl.cnf`) in clean container → bundled `openssl.cnf` and wrapper sets `OPENSSL_CONF`.
-5. **Debian `x0vncserver` is a Perl wrapper** requiring missing `TigerVNC::Common` module → bundle real `X0tigervnc` binary with a shell wrapper stripping wrapper-only `-fg`/`-verbose` flags.
-6. **Emoji icons rendered as missing-glyph boxes** on minimal Linux → replaced with safe symbols.
-7. **PyInstaller `LD_LIBRARY_PATH` leaked bundled `_internal` libs to child processes** on newer distros (e.g. host `dirname` failed with `LIBSYSTEMD_254 not found` using bundled older libsystemd; wrapper SELF_DIR resolved wrong) → added `clean_subprocess_env()` for all child subprocesses, removed external `dirname` from AppRun/wrappers (POSIX parameter expansion), and isolated wrapper `LD_LIBRARY_PATH` to the bundled VNC/OpenSSL libs only. Also bundled `X0tigervnc` directly and added `FREEVNC_BUNDLED` so wrapper-only `-fg`/`-verbose` flags are omitted.
-8. **`FREEVNC_FORCE_X11=1` did not override `XDG_SESSION_TYPE=wayland`** (only `WAYLAND_DISPLAY`) → `detect_session()` now treats `force_x11` as overriding both Wayland signals.
-9. **TigerVNC 1.16.0 `w0vncserver` segfaulted on Wayland seats with no keyboard capability** (e.g. headless Sway with `WLR_LIBINPUT_NO_DEVICES=1`): `VirtualKeyboard` dereferenced `Seat::getKeyboard()` which was null → upgraded the build to TigerVNC **1.16.2** (includes the 1.16.x security fix) and added `packaging/patches/w0vncserver-no-keyboard.py` (mirrors upstream master null guards). Headless Sway wayland integration now passes.
-10. **Sway refuses to run as root** → the Linux test suite runs headless Sway and the Wayland integration test as the non-root `tester` user, and starts `dbus-run-session` after `WAYLAND_DISPLAY` is exported so D-Bus-activated portal services inherit the Wayland display.
+2. **GTK stack reset on `show_all()`** caused Dashboard content on every page → overrode `MainWindow.show_all()` to restore requested initial page.
+3. **PyInstaller missing transitive GTK/Wayland libs** in clean container → dependency-closure pass copying missing non-glibc libs into `_internal`.
+4. **Bundled OpenSSL missing config** → bundled `openssl.cnf` and wrapper sets `OPENSSL_CONF`.
+5. **Debian `x0vncserver` is a Perl wrapper** requiring missing `TigerVNC::Common` → compile real `x0vncserver` from TigerVNC 1.16.2 for the AppImage.
+6. **Emoji icons rendered as missing-glyph boxes** → replaced with safe symbols.
+7. **`LD_LIBRARY_PATH` leaked PyInstaller libs to child processes** → `clean_subprocess_env()` for all child subprocesses; wrappers never inherit it; removed external `dirname` from AppRun/wrappers.
+8. **`FREEVNC_FORCE_X11=1` did not override `XDG_SESSION_TYPE=wayland`** → force_x11 now overrides both Wayland signals.
+9. **TigerVNC 1.16.0 `w0vncserver` segfaulted on headless seats with no keyboard** → upgraded to 1.16.2 and added `packaging/patches/w0vncserver-no-keyboard.py`.
+10. **Sway refuses to run as root** → Linux/clean Wayland tests run headless Sway as non-root `tester`.
+11. **v0.4 compiler portability:** Python 3.13+ lacks `crypt`; SHA-512 hash generation uses `openssl passwd -6 -stdin`, and the TigerVNC validator patch uses `crypt_r` from `libcrypt` (`libcrypt-dev` added to builder). Patch verified against fresh TigerVNC v1.16.2 and compiles in both arches.
+12. **Clean Wayland test harness:** GTK chooses the Wayland backend when `WAYLAND_DISPLAY` is set, so the Xvfb click harness uses `GDK_BACKEND=x11` while the app still detects the Wayland session for `w0vncserver`; the root-owned AppImage extract dir from the X11 run is cleared before running as `tester`.
 
 ## Not yet verified in this prototype
 
-- Live GNOME/KDE Wayland portal consent flow (container has no GNOME/KDE session; w0vncserver uses upstream xdg-desktop-portal RemoteDesktop/ScreenCast code, and the wlroots path is verified under headless Sway). Manual verification on a GNOME/KDE Wayland desktop is recommended.
+- Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
+- Live GNOME/KDE Wayland portal consent flow (container has no GNOME/KDE session; wlroots path verified under headless Sway). Manual verification on a GNOME/KDE Wayland desktop is recommended.
 - Live ufw/firewalld command execution (detection is unit-tested with mocks; the app only displays/copies commands and never runs sudo).
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).

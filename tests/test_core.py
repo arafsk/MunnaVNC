@@ -29,15 +29,26 @@ class FakeVncPasswdMixin:
         fake = self.bin_dir / "vncpasswd"
         fake.write_text("#!/bin/sh\nprintf '12345678'\n")
         fake.chmod(0o755)
+        fake_openssl = self.bin_dir / "openssl"
+        fake_openssl.write_text(
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '"
+            + "$6$testsalt$" + "a" * 86 + "'\n"
+        )
+        fake_openssl.chmod(0o755)
         self._old_env = {}
         for key, val in {
             "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
             "FREEVNC_BIN_DIR": str(self.bin_dir),
             "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
             "HOME": str(self.tmp),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+            "FREEVNC_BUNDLED": None,
         }.items():
             self._old_env[key] = os.environ.get(key)
-            os.environ[key] = val
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
 
     def tearDown(self):
         for key, val in self._old_env.items():
@@ -51,10 +62,12 @@ class FakeVncPasswdMixin:
 class TestAuth(FakeVncPasswdMixin, unittest.TestCase):
     def test_validate_password_rules(self):
         auth.validate_master_password("abc123")
+        auth.validate_master_password("123456789")
+        auth.validate_master_password("x" * 128)
         with self.assertRaises(auth.AuthError):
             auth.validate_master_password("")
         with self.assertRaises(auth.AuthError):
-            auth.validate_master_password("123456789")
+            auth.validate_master_password("x" * 129)
         with self.assertRaises(auth.AuthError):
             auth.validate_master_password("bad\npass")
         with self.assertRaises(auth.AuthError):
@@ -66,6 +79,23 @@ class TestAuth(FakeVncPasswdMixin, unittest.TestCase):
             self.assertEqual(len(pw), 8)
             self.assertTrue(all(c in auth.PASSWORD_ALPHABET for c in pw))
         self.assertGreater(len(set(samples)), 1)
+        self.assertEqual(len(auth.generate_password(16)), 16)
+        with self.assertRaises(ValueError):
+            auth.generate_password(3)
+        with self.assertRaises(ValueError):
+            auth.generate_password(129)
+
+    def test_write_master_hash_0600_and_validation(self):
+        out = self.tmp / "master.passwd"
+        auth.write_master_hash("LongMasterPass123", out)
+        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
+        self.assertTrue(auth.master_hash_file_valid(out))
+        self.assertTrue(out.read_text().startswith("$6$testsalt$"))
+        bad = self.tmp / "bad.passwd"
+        bad.write_text("$6$x\n")
+        self.assertFalse(auth.master_hash_file_valid(bad))
+        bad.write_text("not-a-hash\n")
+        self.assertFalse(auth.master_hash_file_valid(bad))
 
     def test_write_vnc_password_uses_binary_and_0600(self):
         out = self.tmp / "passwd"
@@ -103,14 +133,63 @@ class TestConfig(FakeVncPasswdMixin, unittest.TestCase):
         self.assertEqual(len(pw), 8)
         self.assertEqual(store.password_file.read_bytes(), b"12345678")
         self.assertEqual(store.get("master_password"), pw)
+        self.assertEqual(store.master_auth_scheme(), "vnc")
 
     def test_set_master_password_validation(self):
         store = config.ConfigStore(Path(self.tmp / "cfg"))
         store.set_master_password("abcd")
-        self.assertEqual(store.get("master_password"), "abcd")
+        self.assertEqual(store.get_master_password(), "abcd")
         with self.assertRaises(auth.AuthError):
             store.set_master_password("toolongpassword")
-        self.assertEqual(store.get("master_password"), "abcd")
+        with self.assertRaises(auth.AuthError):
+            store.set_master_password("x" * 129)
+        self.assertEqual(store.get_master_password(), "abcd")
+
+    def test_long_master_password_bundled_scheme(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        with mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            store.set_master_password("LongMasterPass123")
+            self.assertEqual(store.master_auth_scheme(), "hash")
+            self.assertTrue(auth.master_hash_file_valid(store.master_hash_file))
+            self.assertFalse(store.password_file.exists())
+            self.assertEqual(store.get_master_password(), "LongMasterPass123")
+            self.assertEqual(
+                stat.S_IMODE(store.master_hash_file.stat().st_mode), 0o600
+            )
+            store.set_master_password("abcd")
+            self.assertEqual(store.master_auth_scheme(), "vnc")
+            self.assertTrue(auth.vnc_password_file_valid(store.password_file))
+            self.assertFalse(store.master_hash_file.exists())
+
+    def test_ensure_repairs_missing_hash_file(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        with mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            store.set_master_password("LongMasterPass123")
+            store.master_hash_file.unlink()
+            self.assertEqual(store.ensure_master_password(), "LongMasterPass123")
+            self.assertTrue(auth.master_hash_file_valid(store.master_hash_file))
+
+    def test_keyring_storage_and_cached_lookup(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        with mock.patch.object(config.keyring, "store_password", return_value=True) as store_pw, \
+                mock.patch.object(config.keyring, "lookup_password", return_value="abcd") as lookup, \
+                mock.patch.object(config.keyring, "delete_password") as delete:
+            store.set_master_password("abcd")
+            self.assertTrue(store_pw.called)
+            self.assertIsNone(store.get("master_password"))
+            self.assertTrue(store.get("master_password_in_keyring"))
+            self.assertEqual(store.get_master_password(), "abcd")
+            self.assertEqual(store.get_master_password(), "abcd")
+            self.assertEqual(lookup.call_count, 1)
+            store.reset()
+            self.assertTrue(delete.called)
+
+    def test_keyring_fallback_to_config(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        with mock.patch.object(config.keyring, "store_password", return_value=False):
+            store.set_master_password("abcd")
+            self.assertEqual(store.get("master_password"), "abcd")
+            self.assertFalse(store.get("master_password_in_keyring"))
 
     def test_effective_desktop_name(self):
         store = config.ConfigStore(Path(self.tmp / "cfg"))
@@ -279,6 +358,63 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-SecurityTypes") + 1], "TLSPlain,TLSVnc")
         self.assertEqual(cmd[cmd.index("-PAMService") + 1], "tigervnc")
         self.assertEqual(cmd[cmd.index("-PlainUsers") + 1], "tester")
+
+    def test_build_command_hash_scheme_master(self):
+        store = self._make_store()
+        with mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            store.set_master_password("LongMasterPass123")
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"), \
+                mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            cmd = eng.build_command(FakeSession())
+            env = eng.auth_environment()
+        self.assertEqual(cmd[cmd.index("-SecurityTypes") + 1], "TLSPlain")
+        self.assertEqual(cmd[cmd.index("-PlainUsers") + 1], "master")
+        self.assertNotIn("-PasswordFile", cmd)
+        self.assertEqual(env, {"FREEVNC_MASTER_HASH_FILE": str(store.master_hash_file)})
+
+    def test_build_command_hash_scheme_system_auth(self):
+        store = self._make_store()
+        with mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            store.set_master_password("LongMasterPass123")
+        store.set("auth_mode", "system")
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"), \
+                mock.patch.object(engine, "detect_pam_service", return_value="tigervnc"), \
+                mock.patch.object(engine, "current_username", return_value="tester"), \
+                mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            cmd = eng.build_command(FakeSession())
+        self.assertEqual(cmd[cmd.index("-SecurityTypes") + 1], "TLSPlain")
+        self.assertEqual(cmd[cmd.index("-PAMService") + 1], "tigervnc")
+        self.assertEqual(cmd[cmd.index("-PlainUsers") + 1], "tester,master")
+        self.assertNotIn("-PasswordFile", cmd)
+
+    def test_build_command_long_password_requires_bundled_engine(self):
+        store = self._make_store()
+        store.data["master_password"] = "LongMasterPass123"
+        store.data["master_auth_scheme"] = "hash"
+        store.save()
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            with self.assertRaises(engine.EngineError) as ctx:
+                eng.build_command(FakeSession())
+        self.assertIn("bundled", str(ctx.exception))
+
+    def test_certificate_fingerprint(self):
+        import base64
+        import hashlib
+        der = b"freevnc-fingerprint-test"
+        cert = self.tmp / "cert.pem"
+        body = base64.b64encode(der).decode()
+        cert.write_text(
+            "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n"
+        )
+        digest = hashlib.sha256(der).hexdigest().upper()
+        expected = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+        self.assertEqual(engine.certificate_fingerprint(cert), expected)
+        cert.write_text("-----BEGIN CERTIFICATE-----\n!!!notbase64!!!\n-----END CERTIFICATE-----\n")
+        self.assertEqual(engine.certificate_fingerprint(cert), "")
+        self.assertEqual(engine.certificate_fingerprint(self.tmp / "missing.pem"), "")
 
     def test_build_command_wayland_missing_binary(self):
         store = self._make_store()

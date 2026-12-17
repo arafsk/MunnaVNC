@@ -15,13 +15,18 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 from .. import APP_NAME, __version__, audit  # noqa: E402
 from ..auth import (  # noqa: E402
     AuthError,
-    MAX_VNC_PASSWORD_LEN,
+    MAX_MASTER_PASSWORD_LEN,
     current_username,
     detect_pam_service,
     validate_master_password,
 )
 from ..config import ConfigStore, autostart_enabled, set_autostart  # noqa: E402
-from ..engine import EngineError, ServerEngine, detect_session  # noqa: E402
+from ..engine import (  # noqa: E402
+    EngineError,
+    ServerEngine,
+    certificate_fingerprint,
+    detect_session,
+)
 from ..firewall import detect_firewall  # noqa: E402
 from ..features import FEATURES, features_by_category, get_feature  # noqa: E402
 from ..network import connection_string, list_local_ipv4, list_monitors  # noqa: E402
@@ -275,12 +280,10 @@ class MainWindow(Gtk.Window):
         pw_col.pack_start(make_label("MASTER PASSWORD", "section-title"), False, False, 0)
         self._dynamic["dash_password"] = make_label("••••••••", "hero-value", selectable=True)
         pw_col.pack_start(self._dynamic["dash_password"], False, False, 0)
-        pw_col.pack_start(
-            make_label("TigerVNC TLSVnc password (max 8 chars)", "muted"),
-            False,
-            False,
-            0,
+        self._dynamic["dash_password_note"] = make_label(
+            "TigerVNC TLSVnc password (up to 8 chars)", "muted", wrap=True
         )
+        pw_col.pack_start(self._dynamic["dash_password_note"], False, False, 0)
         info_row.pack_start(pw_col, True, True, 0)
         hero.pack_start(info_row, False, False, 0)
 
@@ -433,14 +436,37 @@ class MainWindow(Gtk.Window):
         port_card.pack_start(port_row, False, False, 0)
         page.pack_start(port_card, False, False, 0)
 
+        security_card = make_card(
+            "Connection security",
+            "How clients authenticate and which certificate to verify.",
+        )
+        self._dynamic["conn_auth_detail_label"] = make_label("", "body", wrap=True)
+        security_card.pack_start(self._dynamic["conn_auth_detail_label"], False, False, 0)
+        self._dynamic["keyring_status_label"] = make_label("", "muted", wrap=True)
+        security_card.pack_start(self._dynamic["keyring_status_label"], False, False, 0)
+        fp_row = make_row(10)
+        self._dynamic["cert_fingerprint_label"] = make_label(
+            "Certificate SHA-256 fingerprint: —", "mono", selectable=True, wrap=True
+        )
+        fp_row.pack_start(self._dynamic["cert_fingerprint_label"], True, True, 0)
+        fp_row.pack_start(
+            make_button("Copy Fingerprint", "ghost", self.copy_cert_fingerprint),
+            False,
+            False,
+            0,
+        )
+        security_card.pack_start(fp_row, False, False, 0)
+        page.pack_start(security_card, False, False, 0)
+
         guide_card = make_card("Connect with TigerVNC Viewer")
         steps = [
             "1. Open TigerVNC Viewer on the client machine.",
             "2. Enter the connection address shown above (for example 192.168.1.20:5900).",
-            "3. Choose VeNCrypt TLSVnc and enter the master password — OR —",
-            "   when Linux password auth is enabled, choose TLSPlain and enter your Linux username + password.",
-            "4. Accept the local self-signed certificate prompt (TLS encrypts the session).",
-            "5. On Wayland (GNOME/KDE), approve the desktop screen-sharing prompt when the first viewer connects.",
+            "3. 8-character master password: choose VeNCrypt TLSVnc and enter the master password.",
+            "4. Long master password (9–128 chars): choose VeNCrypt TLSPlain, username master (bundled AppImage).",
+            "   When Linux password auth is enabled, choose TLSPlain and enter your Linux username + password.",
+            "5. Verify the certificate SHA-256 fingerprint shown above on first connect, then accept the local self-signed certificate prompt.",
+            "6. On Wayland (GNOME/KDE), approve the desktop screen-sharing prompt when the first viewer connects.",
         ]
         for step in steps:
             guide_card.pack_start(make_label(step, "body", wrap=True), False, False, 0)
@@ -469,7 +495,8 @@ class MainWindow(Gtk.Window):
         note.pack_start(
             make_label(
                 "No RealVNC account is needed. FreeVNC uses local credentials only: the app master "
-                "password (TLSVnc) and optionally your Linux account password via PAM (TLSPlain).",
+                "password (TLSVnc up to 8 chars, or TLSPlain with username master for 9–128 chars) "
+                "and optionally your Linux account password via PAM (TLSPlain).",
                 wrap=True,
             ),
             False,
@@ -480,7 +507,8 @@ class MainWindow(Gtk.Window):
 
         master_card = make_card(
             "Master password",
-            "TigerVNC TLSVnc (VeNCrypt) uses a classic VNC password of up to 8 characters.",
+            "1–8 characters use TigerVNC TLSVnc (no username prompt). 9–128 characters use "
+            "VeNCrypt TLSPlain with username master and require the bundled AppImage.",
         )
         cur_row = make_row(10)
         cur_row.pack_start(make_label("Current password:", "body"), False, False, 0)
@@ -497,8 +525,8 @@ class MainWindow(Gtk.Window):
 
         new_row = make_row(10)
         self.master_entry = Gtk.Entry()
-        self.master_entry.set_placeholder_text("New master password (max 8 characters)")
-        self.master_entry.set_max_length(MAX_VNC_PASSWORD_LEN)
+        self.master_entry.set_placeholder_text("New master password (1–128 characters)")
+        self.master_entry.set_max_length(MAX_MASTER_PASSWORD_LEN)
         self.master_entry.set_visibility(False)
         self.master_entry.set_width_chars(28)
         new_row.pack_start(self.master_entry, False, False, 0)
@@ -514,8 +542,9 @@ class MainWindow(Gtk.Window):
         master_card.pack_start(new_row, False, False, 0)
         master_card.pack_start(
             make_label(
-                "The password is stored locally in the app config (0600) and in TigerVNC's password file. "
-                "An 8-character limit is imposed by TigerVNC VNC auth for prebuilt client compatibility.",
+                "The password is stored in the OS keyring (Secret Service) when available, otherwise in "
+                "the local app config (0600). Short passwords use TigerVNC's 8-character password file; "
+                "long passwords are stored only as a 0600 SHA-512 hash (master.passwd).",
                 "muted",
                 wrap=True,
             ),
@@ -968,7 +997,10 @@ class MainWindow(Gtk.Window):
         primary = ips[0] if ips else "127.0.0.1"
         conn = connection_string(primary, port)
         auth_mode = self.config.get("auth_mode", "master")
-        master_pw = self.config.get("master_password") or ""
+        master_pw = self.config.get_master_password() or ""
+        scheme = self.config.master_auth_scheme()
+        in_keyring = bool(self.config.get("master_password_in_keyring", False))
+        keyring_locked = in_keyring and not master_pw
 
         # status pill
         ctx = self.status_pill.get_style_context()
@@ -1005,15 +1037,32 @@ class MainWindow(Gtk.Window):
         # dashboard
         set_badge(self._dynamic["hero_badge"], "Running" if running else "Stopped", "success" if running else "muted")
         self._dynamic["dash_address"].set_text(conn)
-        pw_display = master_pw if self._password_visible else "••••••••"
+        if keyring_locked:
+            pw_display = "Unavailable (keyring locked)" if self._password_visible else "••••••••"
+        else:
+            pw_display = master_pw if self._password_visible else "••••••••"
         self._dynamic["dash_password"].set_text(pw_display)
+        if scheme == "hash":
+            self._dynamic["dash_password_note"].set_text(
+                "Long password: connect with TLSPlain and username master"
+            )
+        else:
+            self._dynamic["dash_password_note"].set_text(
+                "TigerVNC TLSVnc password (up to 8 chars)"
+            )
         self._dynamic["dash_stat_status"].set_text("Running" if running else "Stopped")
         self._dynamic["dash_stat_clients"].set_text(str(self.engine.client_count()) if running else "0")
         self._dynamic["dash_stat_display"].set_text(session.display or "—")
         self._dynamic["dash_stat_port"].set_text(str(port))
         if auth_mode == "system":
             pam = detect_pam_service() or "unavailable"
-            self._dynamic["dash_auth_label"].set_text(f"Linux ${current_username()} password via PAM ({pam})")
+            self._dynamic["dash_auth_label"].set_text(
+                f"Linux ${current_username()} password via PAM ({pam})"
+            )
+        elif scheme == "hash":
+            self._dynamic["dash_auth_label"].set_text(
+                "Master password (TLSPlain, username master)"
+            )
         else:
             self._dynamic["dash_auth_label"].set_text("Master password (TLSVnc)")
         scope_label = "Localhost only" if listen_mode == "localhost" else "Direct / LAN"
@@ -1021,10 +1070,39 @@ class MainWindow(Gtk.Window):
 
         # connection page
         self._dynamic["conn_primary_label"].set_text(conn)
+        if auth_mode == "system":
+            auth_summary = "Linux user password (TLSPlain)"
+            auth_detail = (
+                "Clients choose VeNCrypt TLSPlain with their Linux username + password. "
+                + (
+                    "The fallback master password uses TLSPlain with username master."
+                    if scheme == "hash"
+                    else "The fallback master password uses TLSVnc."
+                )
+            )
+        elif scheme == "hash":
+            auth_summary = "Master password (TLSPlain, username master)"
+            auth_detail = (
+                "Clients choose VeNCrypt TLSPlain, enter username master, and the master password."
+            )
+        else:
+            auth_summary = "Master password (TLSVnc)"
+            auth_detail = "Clients choose VeNCrypt TLSVnc and enter the master password."
         self._dynamic["conn_summary_label"].set_text(
-            f"TigerVNC Viewer → {conn}  •  auth: "
-            + ("Linux user password (TLSPlain)" if auth_mode == "system" else "Master password (TLSVnc)")
-            + f"  •  listen: {listen_mode}"
+            f"TigerVNC Viewer → {conn}  •  auth: {auth_summary}  •  listen: {listen_mode}"
+        )
+        self._dynamic["conn_auth_detail_label"].set_text(auth_detail)
+        storage = (
+            "Master password storage: OS keyring (Secret Service)."
+            if in_keyring
+            else "Master password storage: local config.json (0600)."
+        )
+        if keyring_locked:
+            storage += " Keyring entry is currently locked or unavailable; the server can still use the saved password hash."
+        self._dynamic["keyring_status_label"].set_text(storage)
+        fingerprint = certificate_fingerprint(self.config.tls_dir / "cert.pem")
+        self._dynamic["cert_fingerprint_label"].set_text(
+            "Certificate SHA-256 fingerprint: " + (fingerprint or "— (generated on first server start)")
         )
         if int(self.port_spin.get_value()) != port:
             self.port_spin.set_value(port)
@@ -1067,9 +1145,11 @@ class MainWindow(Gtk.Window):
         self._dynamic["auth_user_label"].set_text(
             f"Authorized Linux user: {current_username()} (via -PlainUsers)"
         )
-        self._dynamic["auth_current_label"].set_text(
-            master_pw if self._auth_password_visible else "••••••••"
-        )
+        if keyring_locked:
+            auth_pw = "Unavailable (keyring locked)" if self._auth_password_visible else "••••••••"
+        else:
+            auth_pw = master_pw if self._auth_password_visible else "••••••••"
+        self._dynamic["auth_current_label"].set_text(auth_pw)
         self._auth_reveal_btn.set_label("Hide" if self._auth_password_visible else "Reveal")
 
         # network page
@@ -1250,9 +1330,20 @@ class MainWindow(Gtk.Window):
         self.copy_text(connection_string(ip, port), "connection address")
 
     def copy_master_password(self) -> None:
-        pw = self.config.get("master_password") or ""
+        pw = self.config.get_master_password()
         if pw:
             self.copy_text(pw, "master password")
+        elif self.config.get("master_password_in_keyring"):
+            self.show_toast("Master password is locked in the OS keyring")
+        else:
+            self.show_toast("No master password set")
+
+    def copy_cert_fingerprint(self) -> None:
+        fingerprint = certificate_fingerprint(self.config.tls_dir / "cert.pem")
+        if fingerprint:
+            self.copy_text(fingerprint, "certificate fingerprint")
+        else:
+            self.show_toast("No certificate yet — start the server first")
 
     def toggle_password_visibility(self) -> None:
         self._password_visible = not self._password_visible
@@ -1275,7 +1366,7 @@ class MainWindow(Gtk.Window):
                 self.engine.reload_if_running()
             self.master_entry.set_text("")
             self.refresh()
-            self.show_toast("Master password saved and server password file updated")
+            self.show_toast("Master password saved")
         except (AuthError, EngineError) as exc:
             show_error_dialog(self, "Password update failed", str(exc))
 
@@ -1289,7 +1380,8 @@ class MainWindow(Gtk.Window):
         content.pack_start(make_label("Change master password", "dialog-title"), False, False, 0)
         content.pack_start(
             make_label(
-                "Enter a new master password (1–8 characters). TigerVNC TLSVnc uses classic VNC auth.",
+                "Enter a new master password (1–128 characters). 1–8 uses TigerVNC TLSVnc; "
+                "9–128 uses TLSPlain with username master (bundled AppImage).",
                 "dialog-text",
                 wrap=True,
             ),
@@ -1298,8 +1390,8 @@ class MainWindow(Gtk.Window):
             0,
         )
         entry = Gtk.Entry()
-        entry.set_max_length(MAX_VNC_PASSWORD_LEN)
-        entry.set_placeholder_text("New master password (max 8 chars)")
+        entry.set_max_length(MAX_MASTER_PASSWORD_LEN)
+        entry.set_placeholder_text("New master password (1–128 characters)")
         entry.set_visibility(False)
         content.pack_start(entry, False, False, 0)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)

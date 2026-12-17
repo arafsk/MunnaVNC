@@ -2,7 +2,7 @@
 
 A lightweight, free-to-use Linux X11 and Wayland VNC server with a clean desktop UI, built on the open-source TigerVNC engine. No accounts, no cloud dependency, direct LAN connections, and clear "Coming Soon" placeholders for features planned for later builds.
 
-> Status: **v0.3.0 prototype**. The X11 and Wayland server backends, authentication modes, practical hardening controls, UI, tests, and AppImage packaging are implemented. Viewer-side/future features are present in the UI and open a consistent "Coming Soon" dialog.
+> Status: **v0.4.0 prototype**. The X11 and Wayland server backends, authentication modes, practical hardening controls, UI, tests, and AppImage packaging are implemented. Viewer-side/future features are present in the UI and open a consistent "Coming Soon" dialog.
 
 ## What works now
 
@@ -11,7 +11,7 @@ A lightweight, free-to-use Linux X11 and Wayland VNC server with a clean desktop
 - **Practical hardening**: LAN vs localhost-only access switch on the Network page, firewall detection with copyable `ufw`/`firewalld` allow-port commands, TigerVNC brute-force blacklist limits (5 failures / 30s per host), and a 0600 audit log shown on the Logs page. No privileged sudo/polkit firewall changes are run automatically.
 - **Headless/service CLI**: `python3 -m app --headless [--port 5900] [--listen lan|localhost]` runs the engine without GTK and stops cleanly on SIGINT/SIGTERM.
 - **Zero-config startup**: detects the display/session, picks a free port, generates TLS certificate, and shows the connection address.
-- **Master-password authentication**: TigerVNC TLSVnc (VeNCrypt) with a VNC password file; password can be viewed/changed in the app.
+- **Master-password authentication**: 1–8 characters use TigerVNC TLSVnc (VeNCrypt, no username); 9–128 characters use TLSPlain with username `master` and a SHA-512 hash (bundled patched engines). The password is stored in the OS keyring (Secret Service) when available, otherwise in 0600 `config.json`; the Connection page shows the TLS certificate SHA-256 fingerprint.
 - **Linux `$USER` password authentication**: toggle on to offer TigerVNC TLSPlain backed by PAM. TigerVNC Viewer prompts for the Linux username and password.
 - **Direct/LAN connection** with address copy.
 - **Logs + audit log**, **auto-start** toggle, **connection details**, and **feature roadmap** UI.

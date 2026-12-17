@@ -8,11 +8,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import APP_ID, APP_NAME
+from . import APP_ID, APP_NAME, keyring
 from .auth import (
     AuthError,
+    MAX_VNC_PASSWORD_LEN,
     generate_password,
+    long_master_passwords_supported,
+    master_hash_file_valid,
     validate_master_password,
+    vnc_password_file_valid,
+    write_master_hash,
     write_vnc_password,
 )
 from .paths import autostart_file, config_dir
@@ -21,12 +26,17 @@ DEFAULTS: dict[str, Any] = {
     "port": 5900,
     "auth_mode": "master",  # "master" | "system"
     "master_password": None,
+    "master_auth_scheme": None,  # "vnc" (legacy <=8) | "hash" (TLSPlain long)
+    "master_password_in_keyring": False,
     "start_on_launch": False,
     "autostart": False,
     "desktop_name": "",
     "listen_mode": "lan",  # "lan" | "localhost"
     "first_run": True,
 }
+
+
+_UNSET = object()
 
 
 class ConfigStore:
@@ -41,9 +51,11 @@ class ConfigStore:
             pass
         self.path = self.dir / "config.json"
         self.password_file = self.dir / "passwd.vnc"
+        self.master_hash_file = self.dir / "master.passwd"
         self.log_file = self.dir / "server.log"
         self.audit_file = self.dir / "audit.log"
         self.tls_dir = self.dir / "tls"
+        self._keyring_password: Any = _UNSET
         self.data: dict[str, Any] = dict(DEFAULTS)
         self.load()
 
@@ -80,23 +92,89 @@ class ConfigStore:
         self.data[key] = value
         self.save()
 
-    def ensure_master_password(self) -> str:
-        """Ensure a master password + TigerVNC password file exist; returns password."""
+    def get_master_password(self) -> str | None:
+        """Return the plaintext master password, trying the OS keyring if configured."""
         password = self.data.get("master_password")
-        valid = isinstance(password, str) and 1 <= len(password) <= 8
-        if not valid:
-            password = generate_password()
+        if isinstance(password, str) and password:
+            return password
+        if not self.data.get("master_password_in_keyring"):
+            return None
+        if self._keyring_password is _UNSET:
+            self._keyring_password = keyring.lookup_password(self.dir)
+        return self._keyring_password
+
+    def master_auth_scheme(self) -> str:
+        scheme = self.data.get("master_auth_scheme")
+        if scheme in ("vnc", "hash"):
+            return scheme
+        password = self.get_master_password()
+        if isinstance(password, str) and len(password) > MAX_VNC_PASSWORD_LEN:
+            return "hash"
+        return "vnc"
+
+    def _store_master_secret(self, password: str) -> None:
+        if keyring.store_password(self.dir, password):
+            self.data["master_password"] = None
+            self.data["master_password_in_keyring"] = True
+        else:
             self.data["master_password"] = password
-            self.save()
-        if not self.password_file.is_file() or self.password_file.stat().st_size != 8:
-            write_vnc_password(password, self.password_file)
-        return password
+            self.data["master_password_in_keyring"] = False
+
+    def ensure_master_password(self) -> str:
+        """Ensure master password auth artifacts exist; returns password (or '' if locked)."""
+        password = self.get_master_password()
+        scheme = self.master_auth_scheme()
+        if scheme == "hash":
+            if password:
+                if not master_hash_file_valid(self.master_hash_file):
+                    write_master_hash(password, self.master_hash_file)
+                return password
+            if master_hash_file_valid(self.master_hash_file):
+                return ""
+            new_password = generate_password()
+            self.set_master_password(new_password)
+            return new_password
+
+        # Legacy 8-character VncAuth scheme.
+        if password:
+            if len(password) > MAX_VNC_PASSWORD_LEN:
+                # Migrate a legacy long plaintext password to the hash scheme.
+                self.set_master_password(password)
+                return password
+            if not vnc_password_file_valid(self.password_file):
+                write_vnc_password(password, self.password_file)
+            return password
+        if vnc_password_file_valid(self.password_file):
+            return ""
+        new_password = generate_password()
+        self.set_master_password(new_password)
+        return new_password
 
     def set_master_password(self, password: str) -> None:
         validate_master_password(password)
-        # Validate/write password file first so a failure leaves config untouched.
-        write_vnc_password(password, self.password_file)
-        self.data["master_password"] = password
+        if len(password) > MAX_VNC_PASSWORD_LEN and not long_master_passwords_supported():
+            raise AuthError(
+                "Master passwords longer than 8 characters require the bundled AppImage "
+                "(patched TigerVNC engine)."
+            )
+        scheme = "hash" if len(password) > MAX_VNC_PASSWORD_LEN else "vnc"
+        if scheme == "hash":
+            write_master_hash(password, self.master_hash_file)
+            try:
+                if self.password_file.exists():
+                    self.password_file.unlink()
+            except OSError:
+                pass
+        else:
+            write_vnc_password(password, self.password_file)
+            try:
+                if self.master_hash_file.exists():
+                    self.master_hash_file.unlink()
+            except OSError:
+                pass
+        self._keyring_password = _UNSET
+        self._store_master_secret(password)
+        self.data["master_auth_scheme"] = scheme
         self.save()
 
     def mark_seen(self) -> None:
@@ -105,9 +183,10 @@ class ConfigStore:
             self.save()
 
     def reset(self) -> None:
+        keyring.delete_password(self.dir)
+        self._keyring_password = _UNSET
         self.data = dict(DEFAULTS)
-        for name in ("passwd.vnc", "server.log"):
-            target = self.dir / name
+        for target in (self.password_file, self.master_hash_file, self.log_file):
             try:
                 if target.exists():
                     target.unlink()

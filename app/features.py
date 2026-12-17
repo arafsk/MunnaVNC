@@ -27,7 +27,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "master_password",
         "Master password + TLS",
-        "TigerVNC TLSVnc (VeNCrypt) authentication with an app-managed 8-character password.",
+        "TigerVNC TLSVnc (up to 8 chars) or TLSPlain with username master (9–128 chars) plus optional OS keyring storage and certificate fingerprint verification.",
         "active",
         "security",
         "◆",

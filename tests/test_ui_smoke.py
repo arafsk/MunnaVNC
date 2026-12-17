@@ -92,9 +92,14 @@ class TestUiSmoke(unittest.TestCase):
             "FREEVNC_BIN_DIR": str(self.bin_dir),
             "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
             "HOME": str(self.tmp),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+            "FREEVNC_BUNDLED": None,
         }.items():
             self._old_env[key] = os.environ.get(key)
-            os.environ[key] = val
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
 
         from app.config import ConfigStore
         from app.ui.app_window import MainWindow
@@ -158,7 +163,49 @@ class TestUiSmoke(unittest.TestCase):
         self.window.master_entry.set_text("abcd1234")
         self.window.save_master_password()
         self._pump()
-        self.assertEqual(self.config.get("master_password"), "abcd1234")
+        self.assertEqual(self.config.get_master_password(), "abcd1234")
+
+    def test_long_password_and_fingerprint_ui(self):
+        import base64
+        import hashlib
+
+        from app.auth import MAX_MASTER_PASSWORD_LEN
+
+        self.assertEqual(
+            self.window.master_entry.get_max_length(), MAX_MASTER_PASSWORD_LEN
+        )
+        der = b"ui-fingerprint-test"
+        self.config.tls_dir.mkdir(parents=True, exist_ok=True)
+        (self.config.tls_dir / "cert.pem").write_text(
+            "-----BEGIN CERTIFICATE-----\n"
+            + base64.b64encode(der).decode()
+            + "\n-----END CERTIFICATE-----\n"
+        )
+        with unittest.mock.patch.dict(os.environ, {"FREEVNC_BUNDLED": "1"}):
+            self.config.set_master_password("LongMasterPass123")
+        self.window.refresh()
+        self._pump()
+        self.assertEqual(self.config.master_auth_scheme(), "hash")
+        self.assertIn(
+            "TLSPlain",
+            self.window._dynamic["conn_auth_detail_label"].get_text(),
+        )
+        self.assertIn(
+            "username master",
+            self.window._dynamic["conn_summary_label"].get_text(),
+        )
+        digest = hashlib.sha256(der).hexdigest().upper()
+        expected = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+        self.assertIn(
+            expected, self.window._dynamic["cert_fingerprint_label"].get_text()
+        )
+        self.assertEqual(
+            self.window._dynamic["dash_password"].get_text(), "••••••••"
+        )
+        self.window.toggle_password_visibility()
+        self.assertEqual(
+            self.window._dynamic["dash_password"].get_text(), "LongMasterPass123"
+        )
 
     def test_listen_switch_switches_config(self):
         with unittest.mock.patch(

@@ -25,7 +25,7 @@
 - Stats: Server state, Clients connected, Display, Port.
 - Quick actions: Change master password (dialog), Manage authentication (navigate), Copy connection string, Tunnel & Mesh (Coming Soon).
 - Capability list with status badges:
-  - Active: Direct LAN server, TLS encryption, Master password, System `$USER` password via PAM (when service available), Logs, Auto-start.
+  - Active: Direct LAN server, TLS encryption, Master password + keyring, Long password TLSPlain, certificate fingerprint, System `$USER` password via PAM (when service available), Logs, Auto-start.
   - Active: X11 and Wayland backends (TigerVNC `x0vncserver` / `w0vncserver`).
   - Coming soon: Automatic tunnel, Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Mobile/Windows client.
 
@@ -33,11 +33,12 @@
 - LAN addresses list with copy button per address; primary address highlighted.
 - Port spin button + Apply & Restart.
 - Connection string display (`host:port`).
-- Client instructions for TigerVNC Viewer.
+- Connection security card: auth detail per scheme (TLSVnc vs TLSPlain username `master`), keyring/locked storage status, certificate SHA-256 fingerprint + Copy Fingerprint button.
+- Client instructions for TigerVNC Viewer (TLSVnc for 8-char, TLSPlain username `master` for long passwords, Linux user via TLSPlain/PAM).
 - Firewall note.
 
 ### Authentication
-- Master password card: show current, reveal/hide, entry + Save (max 8 chars; explanation shown).
+- Master password card: show current, reveal/hide, entry + Save (1–128 chars). 1–8 chars uses TigerVNC TLSVnc; 9–128 uses TLSPlain with username `master` (bundled AppImage). Explains OS keyring vs 0600 config storage.
 - Linux `$USER` password toggle (`Gtk.Switch`): when on, server uses TLSPlain + PAM service detected (shows service name and username); when off, master password only (TLSVnc).
 - Changing auth mode restarts server if running.
 - Note about TigerVNC preferences and no-account design, including the 5-failure/30-second per-host blacklist.

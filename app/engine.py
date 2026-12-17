@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import shutil
 import signal
@@ -12,7 +14,12 @@ from pathlib import Path
 from typing import Callable
 
 from . import audit
-from .auth import AuthError, current_username, detect_pam_service
+from .auth import (
+    AuthError,
+    current_username,
+    detect_pam_service,
+    long_master_passwords_supported,
+)
 from .config import ConfigStore
 from .network import find_free_port, port_available
 from .paths import clean_subprocess_env, find_binary
@@ -23,6 +30,27 @@ BLACKLIST_TIMEOUT = 30
 
 class EngineError(RuntimeError):
     pass
+
+
+def certificate_fingerprint(cert_path: Path) -> str:
+    """Return the SHA-256 fingerprint of a PEM certificate (colon-separated), or ''."""
+    try:
+        text = cert_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    begin = "-----BEGIN CERTIFICATE-----"
+    end = "-----END CERTIFICATE-----"
+    start = text.find(begin)
+    stop = text.find(end)
+    if start == -1 or stop == -1 or stop <= start:
+        return ""
+    encoded = "".join(text[start + len(begin):stop].split())
+    try:
+        der = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        return ""
+    digest = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
 
 
 @dataclass
@@ -219,8 +247,14 @@ class ServerEngine:
                 raise EngineError(
                     "x0vncserver not found. Install tigervnc-scraping-server or use the bundled AppImage."
                 )
-        if not self.password_file.is_file() or self.password_file.stat().st_size != 8:
-            self.config.ensure_master_password()
+        self.config.ensure_master_password()
+        scheme = self.config.master_auth_scheme()
+        if scheme == "hash" and not long_master_passwords_supported():
+            raise EngineError(
+                "The master password is longer than 8 characters, which requires the bundled "
+                "AppImage (patched TigerVNC engine). Use a password of up to 8 characters "
+                "or run the AppImage."
+            )
         key, cert = self.key_path, self.cert_path
         port = int(self.config.get("port", 5900))
         cmd = [server_bin]
@@ -236,13 +270,11 @@ class ServerEngine:
                 str(key),
                 "-X509Cert",
                 str(cert),
-                "-PasswordFile",
-                str(self.password_file),
             ]
         )
         # The system x0vncserver wrapper needs -fg/-verbose; the bundled
-        # wrapper launches X0tigervnc directly (foreground) and rejects them.
-        # w0vncserver takes neither flag.
+        # wrapper launches the compiled x0vncserver directly (foreground) and
+        # rejects them. w0vncserver takes neither flag.
         if not is_wayland and os.environ.get("FREEVNC_BUNDLED") != "1":
             cmd.extend(["-fg", "-verbose"])
         listen_mode = str(self.config.get("listen_mode", "lan") or "lan")
@@ -257,18 +289,32 @@ class ServerEngine:
                     "Install TigerVNC's PAM file or use master-password authentication."
                 )
             username = current_username()
+            security = "TLSPlain,TLSVnc" if scheme == "vnc" else "TLSPlain"
+            plain_users = username if scheme == "vnc" else f"{username},master"
             cmd.extend(
                 [
                     "-SecurityTypes",
-                    "TLSPlain,TLSVnc",
+                    security,
                     "-PAMService",
                     pam_service,
                     "-PlainUsers",
-                    username,
+                    plain_users,
                 ]
             )
+            if scheme == "vnc":
+                cmd.extend(["-PasswordFile", str(self.password_file)])
         else:
-            cmd.extend(["-SecurityTypes", "TLSVnc"])
+            if scheme == "hash":
+                cmd.extend(["-SecurityTypes", "TLSPlain", "-PlainUsers", "master"])
+            else:
+                cmd.extend(
+                    [
+                        "-SecurityTypes",
+                        "TLSVnc",
+                        "-PasswordFile",
+                        str(self.password_file),
+                    ]
+                )
         cmd.extend(
             [
                 "-BlacklistThreshold",
@@ -278,6 +324,12 @@ class ServerEngine:
             ]
         )
         return cmd
+
+    def auth_environment(self) -> dict[str, str] | None:
+        """Extra child environment needed by the patched TLSPlain master validator."""
+        if self.config.master_auth_scheme() == "hash":
+            return {"FREEVNC_MASTER_HASH_FILE": str(self.config.master_hash_file)}
+        return None
 
     # ---------- lifecycle ----------
     def is_running(self) -> bool:
@@ -345,7 +397,7 @@ class ServerEngine:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 close_fds=True,
-                env=clean_subprocess_env(),
+                env=clean_subprocess_env(self.auth_environment()),
             )
         except OSError as exc:
             self.last_error = f"Failed to launch {backend_name}: {exc}"
@@ -439,6 +491,8 @@ class ServerEngine:
             "pid": self.pid(),
             "port": int(self.config.get("port", 5900)),
             "auth_mode": self.config.get("auth_mode", "master"),
+            "master_auth_scheme": self.config.master_auth_scheme(),
+            "master_in_keyring": bool(self.config.get("master_password_in_keyring", False)),
             "listen_mode": self.config.get("listen_mode", "lan"),
             "x0vncserver": find_binary("x0vncserver"),
             "w0vncserver": find_binary("w0vncserver"),

@@ -1,6 +1,6 @@
 # Roadmap — FreeVNC Server
 
-## v0.3 Practical hardening (current)
+## v0.3 Practical hardening
 - LAN vs localhost-only listen control (`-interface 127.0.0.1`), address/copy UI updates
 - Firewall diagnostics (ufw/firewalld detection + copyable allow-port commands; no sudo/polkit auto-open)
 - TigerVNC brute-force blacklist limits (5 failures / 30s per host) on X11 + Wayland engines
@@ -22,10 +22,10 @@
 - All feature buttons/pages present with Coming Soon dialogs
 - Tests + AppImage packaging
 
-## v0.4 Auth hardening
-- Config storage via OS keyring (libsecret) where available, removing plaintext master password from config
-- Stronger auth: longer password support via a VeNCrypt Plain/custom auth flow (beyond TigerVNC VNC auth's 8-char limit)
-- Optional TLS certificate fingerprint display/pinning flow
+## v0.4 Auth hardening (current)
+- Config storage via OS keyring (bundled `secret-tool` / Secret Service) where available, removing plaintext master password from config; 0600 config fallback
+- Longer master passwords (9–128 chars): TigerVNC patch validates TLSPlain username `master` against a 0600 SHA-512 crypt hash (`master.passwd`) on both bundled engines; 1–8 chars keeps TLSVnc
+- TLS certificate SHA-256 fingerprint shown and copyable on the Connection page
 
 ## v0.5 Remote access (no client software)
 - Self-hosted relay VPS support: server maintains outbound tunnel, exposes public TCP endpoint
