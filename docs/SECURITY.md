@@ -1,4 +1,4 @@
-# Security Notes — FreeVNC Server v0.1 Prototype
+# Security Notes — FreeVNC Server v0.2 Prototype
 
 ## Implemented safeguards
 
@@ -15,9 +15,9 @@
 2. **Config JSON stores the current master password for reveal/copy in this prototype.** This is mode 0600 and documented as prototype behavior; production should store only a verifier and use a secret service/keyring when available.
 3. **Self-signed TLS certificate** is generated per install. TigerVNC TLSVnc/TLSPlain encrypts the session, but clients do not verify a CA. Future: certificate fingerprint display/pinning and optional X509 auth.
 4. **PAM service availability varies by distro.** AppImage does not install `/etc/pam.d/...` entries; it detects an existing service. On systems without a suitable PAM service, the Linux `$USER` password toggle is disabled with an explanation.
-5. **Linux `$USER` auth uses TLSPlain username/password.** Clients must support VeNCrypt TLSPlain (TigerVNC Viewer does). macOS Screen Sharing uses classic VNC auth and is not targeted by v0.1.
-6. **LAN exposure.** Binding to all interfaces exposes RFB/TLS on the LAN. Use strong credentials, trusted networks, and firewall rules. v0.1 has no internet relay/tunnel.
-7. **X11 only.** Wayland sessions are rejected to avoid misleading partial capture via XWayland. Wayland backend is planned.
+5. **Linux `$USER` auth uses TLSPlain username/password.** Clients must support VeNCrypt TLSPlain (TigerVNC Viewer does). macOS Screen Sharing uses classic VNC auth and is not targeted by v0.2.
+6. **LAN exposure.** Binding to all interfaces exposes RFB/TLS on the LAN. Use strong credentials, trusted networks, and firewall rules. v0.2 has no internet relay/tunnel.
+7. **Wayland consent and capture.** Wayland uses TigerVNC `w0vncserver`. On GNOME/KDE the local desktop shows its own screen-sharing permission prompt when the first viewer connects; the local user must approve it. wlroots compositors (Sway/Hyprland/Wayfire) use native screencopy and virtual-input protocols. Compositors lacking both portal RemoteDesktop and wlroots protocols are unsupported, and login-screen capture is not implemented. TLSVnc/TLSPlain encryption remains enforced by TigerVNC.
 8. **Login screen not captured.** Server runs as logged-in user and captures that X11 desktop only.
 9. **No brute-force lockout UI yet.** TigerVNC/PAM handle authentication delays; rate limiting/audit logging is roadmap.
 10. **File transfer/chat/etc. not implemented.** No protocol extensions beyond standard RFB/TigerVNC features.

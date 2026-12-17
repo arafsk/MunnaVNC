@@ -38,4 +38,45 @@ runuser -u tester -- env \
   FREEVNC_TEST_PASSWORD=testpass123 \
   python3 tests/integration_system_auth.py
 
+echo "==> Wayland integration test (headless Sway + w0vncserver + vncviewer TLSVnc)"
+SWAY_RUNTIME=/tmp/sway-runtime
+rm -rf "$SWAY_RUNTIME" && mkdir -p "$SWAY_RUNTIME"
+chown tester:tester "$SWAY_RUNTIME" && chmod 700 "$SWAY_RUNTIME"
+cat > /tmp/sway-freevnc.conf <<'EOF'
+output HEADLESS-1 resolution 1280x800
+EOF
+chmod 644 /tmp/sway-freevnc.conf
+# Sway refuses to run as root, so run it (and the integration test) as tester.
+runuser -u tester -- env \
+  DISPLAY=:99 \
+  HOME=/tmp/tester-home \
+  XDG_CONFIG_HOME=/tmp/tester-home/.config \
+  XDG_RUNTIME_DIR="$SWAY_RUNTIME" \
+  WLR_BACKENDS=headless \
+  WLR_RENDERER=pixman \
+  WLR_LIBINPUT_NO_DEVICES=1 \
+  bash -lc '
+set -euo pipefail
+sway -c /tmp/sway-freevnc.conf >/tmp/sway.log 2>&1 &
+SWAY_PID=$!
+trap "kill $SWAY_PID 2>/dev/null || true" EXIT
+WL=""
+for _ in $(seq 1 60); do
+  WL=$(ls "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null | head -1 || true)
+  [ -n "$WL" ] && break
+  sleep 0.2
+done
+if [ -z "$WL" ]; then
+  echo "Sway failed to start:" >&2
+  cat /tmp/sway.log >&2 || true
+  exit 1
+fi
+export WAYLAND_DISPLAY=$(basename "$WL")
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=sway
+# Start the D-Bus session after WAYLAND_DISPLAY is known so activated portal
+# services inherit it.
+dbus-run-session -- python3 tests/integration_wayland.py
+'
+
 echo "==> All Linux tests passed"

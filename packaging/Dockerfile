@@ -6,9 +6,29 @@ RUN apt-get update -qq && apt-get install -y -qq \
     python3 python3-gi gir1.2-gtk-3.0 python3-pip python3-venv \
     tigervnc-scraping-server tigervnc-viewer \
     xvfb xauth x11-utils x11-xserver-utils \
-    openssl ca-certificates curl file procps psmisc net-tools \
+    openssl ca-certificates curl git file procps psmisc net-tools \
     imagemagick xdotool librsvg2-bin desktop-file-utils \
-    libglib2.0-bin shared-mime-info >/dev/null
+    libglib2.0-bin shared-mime-info \
+    cmake g++ make pkg-config \
+    libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxrandr-dev libxtst-dev \
+    libpixman-1-dev zlib1g-dev libjpeg-dev libpam0g-dev libgnutls28-dev \
+    libglib2.0-dev libpipewire-0.3-dev uuid-dev libwayland-dev libxkbcommon-dev \
+    wayland-protocols \
+    sway dbus xdg-desktop-portal xdg-desktop-portal-wlr >/dev/null
+
+# Build TigerVNC 1.16.2 w0vncserver (Wayland backend) for this target architecture.
+# Includes the 1.16.2 security fix and a null-keyboard guard for headless seats.
+COPY patches/ /tmp/build-patches/
+RUN git clone --depth 1 --branch v1.16.2 https://github.com/TigerVNC/tigervnc.git /tmp/tigervnc && \
+    python3 /tmp/build-patches/w0vncserver-no-keyboard.py /tmp/tigervnc && \
+    cmake -S /tmp/tigervnc -B /tmp/tigervnc/build \
+      -DCMAKE_BUILD_TYPE=Release -DBUILD_VIEWER=OFF -DBUILD_JAVA=OFF \
+      -DENABLE_H264=OFF -DENABLE_NLS=OFF -DENABLE_SYSTEMD=OFF -DENABLE_SELINUX=OFF \
+      -DENABLE_PWQUALITY=OFF -DENABLE_WAYLAND=ON -DENABLE_GNUTLS=ON -DENABLE_NETTLE=OFF \
+      -DINSTALL_SYSTEMD_UNITS=OFF >/dev/null && \
+    cmake --build /tmp/tigervnc/build --target w0vncserver -j"$(nproc)" >/dev/null && \
+    install -m 0755 /tmp/tigervnc/build/unix/w0vncserver/w0vncserver /usr/local/bin/w0vncserver && \
+    rm -rf /tmp/tigervnc
 
 RUN python3 -m pip install --break-system-packages -q pyinstaller
 

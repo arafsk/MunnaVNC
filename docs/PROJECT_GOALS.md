@@ -7,12 +7,12 @@ Give Linux users a free, account-free remote desktop server that feels instant a
 ## Core principles
 
 1. **Performance first**
-   - Use the native C++ TigerVNC `x0vncserver` engine for screen capture, input injection, and RFB protocol handling.
+   - Use the native C++ TigerVNC engine (`x0vncserver` on X11, `w0vncserver` on Wayland) for screen capture, input injection, and RFB protocol handling.
    - Keep the UI lightweight (Python + GTK3) and completely outside the frame/input data path.
    - Prefer direct LAN connections; do not add proxies or web layers in the hot path.
 2. **Zero-configuration usage**
    - One executable/AppImage launch should start a usable server without editing config files, forwarding ports, or creating accounts.
-   - Auto-detect the X11 display, TLS files, password file, free port, and LAN address.
+   - Auto-detect the X11 display or Wayland session, TLS files, password file, free port, and LAN address.
    - Auto-generate first-run master password and show connection details.
 3. **Authentication flexibility**
    - Default: app master password using TigerVNC TLSVnc (VeNCrypt TLS + VNC auth).
@@ -26,9 +26,9 @@ Give Linux users a free, account-free remote desktop server that feels instant a
    - Do not reuse RealVNC binaries, assets, signing keys, cloud endpoints, or license-gated code.
    - Build on open-source TigerVNC and document license obligations.
 
-## Non-goals for v0.1
+## Non-goals for v0.2
 
-- Wayland full-desktop capture.
+- Login-screen capture and portal remote-login.
 - Internet relay/tunnel or mesh VPN.
 - Viewer-side features (file transfer, chat, annotation, audio, printing, screen recording).
 - Multi-user account/team management and cloud licensing.
@@ -36,7 +36,7 @@ Give Linux users a free, account-free remote desktop server that feels instant a
 
 ## Definition of success for the prototype
 
-- User can launch the app on a Linux X11 desktop and connect from TigerVNC Viewer over LAN with the configured master password.
+- User can launch the app on a Linux X11 or Wayland desktop and connect from TigerVNC Viewer over LAN with the configured master password.
 - System-password toggle is wired to TigerVNC's TLSPlain/PAM path and testable in a Linux environment.
 - All pages/buttons render; all unimplemented features show "Coming Soon".
 - Unit tests, UI smoke tests, an X11 connection integration test, and an AppImage build artifact exist.

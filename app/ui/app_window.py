@@ -170,7 +170,7 @@ class MainWindow(Gtk.Window):
         brand.pack_start(mark, False, False, 0)
         brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         brand_text.pack_start(make_label(APP_NAME, "brand-title"), False, False, 0)
-        brand_text.pack_start(make_label("Linux X11 • TigerVNC", "brand-subtitle"), False, False, 0)
+        brand_text.pack_start(make_label("Linux X11 + Wayland • TigerVNC", "brand-subtitle"), False, False, 0)
         brand.pack_start(brand_text, False, False, 0)
         sidebar.pack_start(brand, False, False, 0)
 
@@ -198,7 +198,7 @@ class MainWindow(Gtk.Window):
         footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         footer.set_margin_start(6)
         footer.pack_start(make_label(f"v{__version__} Prototype", "sidebar-footer"), False, False, 0)
-        footer.pack_start(make_label("Engine: TigerVNC x0vncserver", "sidebar-footer"), False, False, 0)
+        footer.pack_start(make_label("Engine: TigerVNC", "sidebar-footer"), False, False, 0)
         sidebar.pack_start(footer, False, False, 0)
         return sidebar
 
@@ -241,7 +241,7 @@ class MainWindow(Gtk.Window):
         head_box.pack_start(make_label("Remote access server", "hero-title"), False, False, 0)
         head_box.pack_start(
             make_label(
-                "Fast TigerVNC-powered X11 server • no account • direct LAN access",
+                "Fast TigerVNC-powered X11 & Wayland server • no account • direct LAN access",
                 "body",
             ),
             False,
@@ -316,7 +316,7 @@ class MainWindow(Gtk.Window):
         for key, caption in (
             ("dash_stat_status", "SERVER STATUS"),
             ("dash_stat_clients", "CLIENTS CONNECTED"),
-            ("dash_stat_display", "X11 DISPLAY"),
+            ("dash_stat_display", "DISPLAY"),
             ("dash_stat_port", "PORT"),
         ):
             stat_card = make_card(children=[], expand=True)
@@ -437,6 +437,7 @@ class MainWindow(Gtk.Window):
             "3. Choose VeNCrypt TLSVnc and enter the master password — OR —",
             "   when Linux password auth is enabled, choose TLSPlain and enter your Linux username + password.",
             "4. Accept the local self-signed certificate prompt (TLS encrypts the session).",
+            "5. On Wayland (GNOME/KDE), approve the desktop screen-sharing prompt when the first viewer connects.",
         ]
         for step in steps:
             guide_card.pack_start(make_label(step, "body", wrap=True), False, False, 0)
@@ -554,7 +555,7 @@ class MainWindow(Gtk.Window):
         compat_card.pack_start(
             make_label(
                 "• TigerVNC Viewer 1.12+ supports VeNCrypt TLSVnc and TLSPlain out of the box.\n"
-                "• macOS Screen Sharing uses classic VncAuth (not TLSVnc/TLSPlain), so it is not the primary target for v0.1.\n"
+                "• macOS Screen Sharing uses classic VncAuth (not TLSVnc/TLSPlain), so it is not the primary target for this prototype.\n"
                 "• Changing authentication mode restarts the server automatically if it is running.",
                 "body",
                 wrap=True,
@@ -659,7 +660,10 @@ class MainWindow(Gtk.Window):
         session_card.pack_start(self._dynamic["display_message_label"], False, False, 0)
         page.pack_start(session_card, False, False, 0)
 
-        monitors_card = make_card("X11 monitors", "Reported by xrandr for the detected display.")
+        monitors_card = make_card(
+            "Display monitors",
+            "X11: reported by xrandr. Wayland: capture and monitor choice are managed by the desktop.",
+        )
         self._dynamic["monitors_label"] = make_label("Not checked yet.", "mono", wrap=True, selectable=True)
         monitors_card.pack_start(self._dynamic["monitors_label"], False, False, 0)
         monitors_card.pack_start(
@@ -668,7 +672,28 @@ class MainWindow(Gtk.Window):
         page.pack_start(monitors_card, False, False, 0)
 
         page.pack_start(make_label("DISPLAY BACKENDS", "section-title"), False, False, 0)
-        for fid in ("multi_monitor", "wayland"):
+        wayland = get_feature("wayland")
+        if wayland is not None:
+            wayland_card = make_card(
+                f"{wayland.icon}  {wayland.title}",
+                wayland.description,
+            )
+            wayland_row = make_row(8)
+            wayland_row.pack_start(make_badge("Active", "success"), False, False, 0)
+            wayland_card.pack_start(wayland_row, False, False, 0)
+            wayland_card.pack_start(
+                make_label(
+                    "Activated automatically on Wayland sessions. On GNOME/KDE approve the desktop "
+                    "screen-sharing prompt when the first VNC viewer connects.",
+                    "muted",
+                    wrap=True,
+                ),
+                False,
+                False,
+                0,
+            )
+            page.pack_start(wayland_card, False, False, 0)
+        for fid in ("multi_monitor",):
             page.pack_start(self._build_coming_soon_card(fid), False, False, 0)
         return page
 
@@ -698,7 +723,7 @@ class MainWindow(Gtk.Window):
 
     def _build_logs_page(self) -> Gtk.Box:
         page = self._new_page()
-        card = make_card("Server log", "Latest x0vncserver and app messages.")
+        card = make_card("Server log", "Latest TigerVNC and app messages.")
         self._dynamic["log_path_label"] = make_label("", "muted", wrap=True, selectable=True)
         card.pack_start(self._dynamic["log_path_label"], False, False, 0)
         scroll = Gtk.ScrolledWindow()
@@ -762,7 +787,7 @@ class MainWindow(Gtk.Window):
         hero.pack_start(make_label(APP_NAME, "hero-title"), False, False, 0)
         row = make_row(8)
         row.pack_start(make_badge(f"v{__version__} Prototype", "info"), False, False, 0)
-        row.pack_start(make_badge("X11 • TigerVNC", "success"), False, False, 0)
+        row.pack_start(make_badge("X11 + Wayland • TigerVNC", "success"), False, False, 0)
         row.pack_start(make_badge("No account", "muted"), False, False, 0)
         hero.pack_start(row, False, False, 0)
         hero.pack_start(
@@ -782,7 +807,7 @@ class MainWindow(Gtk.Window):
         engine_card.pack_start(
             make_label(
                 "Screen capture, input injection, RFB protocol, TLS/VeNCrypt and PAM authentication are "
-                "provided by TigerVNC x0vncserver. FreeVNC adds zero-config lifecycle management, local "
+                "provided by TigerVNC (x0vncserver on X11, w0vncserver on Wayland). FreeVNC adds zero-config lifecycle management, local "
                 "TLS setup, credential handling, UI, and a preview of the product roadmap.",
                 "body",
                 wrap=True,
@@ -972,7 +997,12 @@ class MainWindow(Gtk.Window):
             session.session_type, session.session_type
         )
         self._dynamic["display_type_label"].set_text(type_label)
-        self._dynamic["display_value_label"].set_text(f"DISPLAY: {session.display or '—'}")
+        if session.session_type == "wayland":
+            self._dynamic["display_value_label"].set_text(
+                f"WAYLAND_DISPLAY: {session.display or '—'}"
+            )
+        else:
+            self._dynamic["display_value_label"].set_text(f"DISPLAY: {session.display or '—'}")
         self._dynamic["display_message_label"].set_text(session.message)
         set_badge(
             self._dynamic["display_status_badge"],
@@ -986,6 +1016,7 @@ class MainWindow(Gtk.Window):
         diag = self.engine.diagnostics()
         self._dynamic["diag_label"].set_text(
             f"x0vncserver: {diag['x0vncserver'] or 'not found'}\n"
+            f"w0vncserver: {diag.get('w0vncserver') or 'not found'}\n"
             f"vncpasswd:   {diag['vncpasswd'] or 'not found'}\n"
             f"openssl:     {diag['openssl'] or 'not found'}\n"
             f"PAM service: {diag['pam_service'] or 'not found'}\n"
@@ -1027,6 +1058,12 @@ class MainWindow(Gtk.Window):
 
     def refresh_monitors(self) -> None:
         session = detect_session()
+        if session.session_type == "wayland":
+            self._dynamic["monitors_label"].set_text(
+                "Wayland capture is managed by the desktop portal or compositor; "
+                "monitor selection is automatic (multi-monitor selection is Coming Soon)."
+            )
+            return
         monitors = list_monitors(session.display if session.supported else None)
         if monitors:
             self._dynamic["monitors_label"].set_text("\n".join(monitors))
@@ -1276,9 +1313,9 @@ class MainWindow(Gtk.Window):
         view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         view.override_font(Pango.FontDescription("monospace 10"))
         view.get_buffer().set_text(
-            "FreeVNC Server prototype v0.1.0\n"
+            f"FreeVNC Server prototype v{__version__}\n"
             "Independent clean-room UI; does not include RealVNC code, assets, or services.\n\n"
-            "Bundled engine: TigerVNC (x0vncserver, vncpasswd)\n"
+            "Bundled engine: TigerVNC 1.16.2 (x0vncserver, w0vncserver, vncpasswd)\n"
             "TigerVNC is free/open-source software distributed under the GNU General Public License. "
             "When redistributing an AppImage that bundles TigerVNC binaries, include the TigerVNC "
             "license text and comply with source-offer obligations. Check the exact TigerVNC version "

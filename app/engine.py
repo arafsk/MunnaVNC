@@ -1,4 +1,4 @@
-"""TigerVNC x0vncserver process management and session detection."""
+"""TigerVNC server process management and X11/Wayland session detection."""
 
 from __future__ import annotations
 
@@ -30,22 +30,36 @@ class SessionInfo:
 
 
 def detect_session() -> SessionInfo:
-    """Detect the graphical session and whether x0vncserver can capture it."""
+    """Detect the graphical session and whether a TigerVNC backend can capture it."""
     display = (os.environ.get("DISPLAY") or "").strip()
     session_env = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
     wayland_display = (os.environ.get("WAYLAND_DISPLAY") or "").strip()
     force_x11 = os.environ.get("FREEVNC_FORCE_X11") == "1"
 
-    is_wayland = (session_env == "wayland") or (bool(wayland_display) and not force_x11)
+    is_wayland = (not force_x11) and (
+        (session_env == "wayland") or bool(wayland_display)
+    )
     if is_wayland:
+        w0vncserver = find_binary("w0vncserver")
+        if not w0vncserver:
+            return SessionInfo(
+                session_type="wayland",
+                display=wayland_display or display,
+                supported=False,
+                message=(
+                    "Wayland session detected, but w0vncserver is not available. Use the bundled "
+                    "AppImage (TigerVNC 1.16.2 Wayland server) or install a TigerVNC package that "
+                    "provides w0vncserver. Set FREEVNC_FORCE_X11=1 for XWayland testing."
+                ),
+            )
         return SessionInfo(
             session_type="wayland",
-            display=display,
-            supported=False,
+            display=wayland_display or display,
+            supported=True,
             message=(
-                "Wayland session detected. The X11 capture backend cannot reliably capture "
-                "a full Wayland desktop; the Wayland backend is Coming Soon. Log into an X11 "
-                "session or set FREEVNC_FORCE_X11=1 for XWayland testing."
+                "Wayland session detected (TigerVNC w0vncserver backend). On GNOME/KDE the local "
+                "user must approve the desktop screen-sharing prompt when the first VNC viewer "
+                "connects; wlroots compositors use native capture and input."
             ),
         )
 
@@ -73,7 +87,7 @@ def detect_session() -> SessionInfo:
 
 
 class ServerEngine:
-    """Starts/stops TigerVNC x0vncserver and prepares local TLS/password artifacts."""
+    """Starts/stops TigerVNC (x0vncserver/w0vncserver) and prepares TLS/password artifacts."""
 
     def __init__(self, config: ConfigStore, on_log: Callable[[str], None] | None = None):
         self.config = config
@@ -187,33 +201,45 @@ class ServerEngine:
         session = session or detect_session()
         if not session.supported:
             raise EngineError(session.message)
-        x0vncserver = find_binary("x0vncserver")
-        if not x0vncserver:
-            raise EngineError(
-                "x0vncserver not found. Install tigervnc-scraping-server or use the bundled AppImage."
-            )
+        is_wayland = session.session_type == "wayland"
+        if is_wayland:
+            server_bin = find_binary("w0vncserver")
+            if not server_bin:
+                raise EngineError(
+                    "w0vncserver not found. Use the bundled AppImage (TigerVNC 1.16.2 Wayland "
+                    "server) or install a TigerVNC package that provides w0vncserver."
+                )
+        else:
+            server_bin = find_binary("x0vncserver")
+            if not server_bin:
+                raise EngineError(
+                    "x0vncserver not found. Install tigervnc-scraping-server or use the bundled AppImage."
+                )
         if not self.password_file.is_file() or self.password_file.stat().st_size != 8:
             self.config.ensure_master_password()
         key, cert = self.key_path, self.cert_path
         port = int(self.config.get("port", 5900))
-        cmd = [
-            x0vncserver,
-            "-display",
-            session.display,
-            "-rfbport",
-            str(port),
-            "-desktop",
-            self.config.effective_desktop_name(),
-            "-X509Key",
-            str(key),
-            "-X509Cert",
-            str(cert),
-            "-PasswordFile",
-            str(self.password_file),
-        ]
+        cmd = [server_bin]
+        if not is_wayland:
+            cmd.extend(["-display", session.display])
+        cmd.extend(
+            [
+                "-rfbport",
+                str(port),
+                "-desktop",
+                self.config.effective_desktop_name(),
+                "-X509Key",
+                str(key),
+                "-X509Cert",
+                str(cert),
+                "-PasswordFile",
+                str(self.password_file),
+            ]
+        )
         # The system x0vncserver wrapper needs -fg/-verbose; the bundled
         # wrapper launches X0tigervnc directly (foreground) and rejects them.
-        if os.environ.get("FREEVNC_BUNDLED") != "1":
+        # w0vncserver takes neither flag.
+        if not is_wayland and os.environ.get("FREEVNC_BUNDLED") != "1":
             cmd.extend(["-fg", "-verbose"])
         auth_mode = self.config.get("auth_mode", "master")
         if auth_mode == "system":
@@ -276,7 +302,8 @@ class ServerEngine:
             self.config.set("port", new_port)
 
         cmd = self.build_command(session)
-        self.log("Starting TigerVNC engine: " + " ".join(cmd))
+        backend_name = Path(cmd[0]).name
+        self.log(f"Starting TigerVNC engine ({session.session_type}): " + " ".join(cmd))
         try:
             log_handle = self.log_file.open("ab")
         except OSError as exc:
@@ -293,7 +320,7 @@ class ServerEngine:
                 env=clean_subprocess_env(),
             )
         except OSError as exc:
-            self.last_error = f"Failed to launch x0vncserver: {exc}"
+            self.last_error = f"Failed to launch {backend_name}: {exc}"
             raise EngineError(self.last_error) from exc
         finally:
             log_handle.close()
@@ -303,7 +330,7 @@ class ServerEngine:
         if self._proc.poll() is not None:
             tail = self.tail_log(12)
             self._proc = None
-            self.last_error = f"x0vncserver exited during startup.\n{tail}"
+            self.last_error = f"{backend_name} exited during startup.\n{tail}"
             self.log("ERROR: " + self.last_error.replace("\n", " | "))
             raise EngineError(self.last_error)
         self.last_error = None
@@ -346,18 +373,19 @@ class ServerEngine:
             self.start()
 
     def kill_orphans(self) -> None:
-        """Best-effort cleanup of x0vncserver processes for this user/display."""
-        try:
-            subprocess.run(
-                ["pkill", "-u", str(os.getuid()), "-f", "x0vncserver.*-rfbport"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                check=False,
-                env=clean_subprocess_env(),
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
+        """Best-effort cleanup of TigerVNC server processes for this user."""
+        for name in ("x0vncserver", "w0vncserver"):
+            try:
+                subprocess.run(
+                    ["pkill", "-u", str(os.getuid()), "-f", f"{name}.*-rfbport"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                    check=False,
+                    env=clean_subprocess_env(),
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
 
     # ---------- diagnostics ----------
     def client_count(self) -> int:
@@ -372,6 +400,7 @@ class ServerEngine:
             "port": int(self.config.get("port", 5900)),
             "auth_mode": self.config.get("auth_mode", "master"),
             "x0vncserver": find_binary("x0vncserver"),
+            "w0vncserver": find_binary("w0vncserver"),
             "vncpasswd": find_binary("vncpasswd"),
             "openssl": find_binary("openssl"),
             "pam_service": detect_pam_service(),

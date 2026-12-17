@@ -20,13 +20,14 @@
 ## Pages and interactions
 
 ### Dashboard
-- Banner if Wayland/unsupported or missing display.
+- Banner if the current session is unsupported (e.g. Wayland without `w0vncserver`) or no display is found.
 - Hero card: server status, start/stop button, LAN address with Copy, master password with Show/Hide + Copy.
 - Stats: Server state, Clients connected, Display, Port.
 - Quick actions: Change master password (dialog), Manage authentication (navigate), Copy connection string, Tunnel & Mesh (Coming Soon).
 - Capability list with status badges:
   - Active: Direct LAN server, TLS encryption, Master password, System `$USER` password via PAM (when service available), Logs, Auto-start.
-  - Coming soon: Automatic tunnel, Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Wayland, Mobile/Windows client.
+  - Active: X11 and Wayland backends (TigerVNC `x0vncserver` / `w0vncserver`).
+  - Coming soon: Automatic tunnel, Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Mobile/Windows client.
 
 ### Connection
 - LAN addresses list with copy button per address; primary address highlighted.
@@ -49,10 +50,10 @@
 - Note explaining why prebuilt VNC clients require direct LAN or relay endpoint later.
 
 ### Display
-- Session detection card: X11/Wayland/none, DISPLAY value, supported/unsupported status.
-- Monitors card: `xrandr --listmonitors` output if available.
+- Session detection card: X11/Wayland/none, DISPLAY or WAYLAND_DISPLAY value, supported/unsupported status and portal prompt hint.
+- Monitors card: `xrandr --listmonitors` output on X11; compositor/portal-managed notice on Wayland.
 - Multi-monitor selection / geometry: Coming Soon button.
-- Wayland backend: Coming Soon button.
+- Wayland backend: Active card explaining GNOME/KDE portal consent and wlroots native capture.
 
 ### Session Features
 - Grid/list of feature cards:
@@ -79,7 +80,7 @@
 - Config folder path display.
 
 ### About
-- App name/version, engine info (TigerVNC `x0vncserver`), prototype status.
+- App name/version, engine info (TigerVNC `x0vncserver` + `w0vncserver`), prototype status.
 - License notices button (shows TigerVNC GPL notice text).
 - Check for updates: Coming Soon.
 

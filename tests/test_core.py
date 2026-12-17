@@ -131,6 +131,8 @@ class TestFeatures(unittest.TestCase):
         self.assertIsNotNone(features.get_feature("direct_lan"))
         self.assertIsNone(features.get_feature("does_not_exist"))
         self.assertIn("file_transfer", features.coming_soon_ids())
+        self.assertNotIn("wayland", features.coming_soon_ids())
+        self.assertEqual(features.get_feature("wayland").status, "active")
         for feature in features.FEATURES:
             self.assertIn(feature.status, ("active", "coming_soon"))
         self.assertTrue(features.features_by_category("network"))
@@ -179,12 +181,36 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
             self.assertEqual(info.session_type, "x11")
             self.assertTrue(info.supported)
 
-    def test_detect_session_wayland(self):
+    def test_detect_session_wayland_supported(self):
         env = {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}
-        with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(engine, "find_binary", return_value="/usr/bin/w0vncserver"):
+            info = engine.detect_session()
+            self.assertEqual(info.session_type, "wayland")
+            self.assertTrue(info.supported)
+            self.assertEqual(info.display, "wayland-0")
+
+    def test_detect_session_wayland_missing_backend(self):
+        env = {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(engine, "find_binary", return_value=None):
             info = engine.detect_session()
             self.assertEqual(info.session_type, "wayland")
             self.assertFalse(info.supported)
+            self.assertIn("w0vncserver", info.message)
+
+    def test_detect_session_force_x11_overrides_wayland(self):
+        env = {
+            "DISPLAY": ":99",
+            "XDG_SESSION_TYPE": "wayland",
+            "WAYLAND_DISPLAY": "wayland-0",
+            "FREEVNC_FORCE_X11": "1",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            info = engine.detect_session()
+            self.assertEqual(info.session_type, "x11")
+            self.assertTrue(info.supported)
+            self.assertEqual(info.display, ":99")
 
     def test_detect_session_none(self):
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -219,6 +245,48 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-SecurityTypes") + 1], "TLSPlain,TLSVnc")
         self.assertEqual(cmd[cmd.index("-PAMService") + 1], "tigervnc")
         self.assertEqual(cmd[cmd.index("-PlainUsers") + 1], "tester")
+
+    def test_build_command_wayland_master(self):
+        store = self._make_store()
+        eng = engine.ServerEngine(store)
+        session = FakeSession(session_type="wayland", display="wayland-0")
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            cmd = eng.build_command(session)
+        self.assertEqual(cmd[0], "/usr/bin/w0vncserver")
+        for flag in ("-display", "-fg", "-verbose"):
+            self.assertNotIn(flag, cmd)
+        self.assertEqual(cmd[cmd.index("-SecurityTypes") + 1], "TLSVnc")
+        self.assertEqual(cmd[cmd.index("-PasswordFile") + 1], str(store.password_file))
+        self.assertIn("-X509Key", cmd)
+        self.assertIn("-X509Cert", cmd)
+        self.assertIn("-rfbport", cmd)
+
+    def test_build_command_wayland_system_auth(self):
+        store = self._make_store()
+        store.set("auth_mode", "system")
+        eng = engine.ServerEngine(store)
+        session = FakeSession(session_type="wayland", display="wayland-0")
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"), \
+                mock.patch.object(engine, "detect_pam_service", return_value="tigervnc"), \
+                mock.patch.object(engine, "current_username", return_value="tester"):
+            cmd = eng.build_command(session)
+        self.assertEqual(cmd[0], "/usr/bin/w0vncserver")
+        self.assertEqual(cmd[cmd.index("-SecurityTypes") + 1], "TLSPlain,TLSVnc")
+        self.assertEqual(cmd[cmd.index("-PAMService") + 1], "tigervnc")
+        self.assertEqual(cmd[cmd.index("-PlainUsers") + 1], "tester")
+
+    def test_build_command_wayland_missing_binary(self):
+        store = self._make_store()
+        eng = engine.ServerEngine(store)
+        session = FakeSession(session_type="wayland", display="wayland-0")
+        with mock.patch.object(
+            engine,
+            "find_binary",
+            side_effect=lambda n: "/usr/bin/x0vncserver" if n == "x0vncserver" else None,
+        ):
+            with self.assertRaises(engine.EngineError) as ctx:
+                eng.build_command(session)
+        self.assertIn("w0vncserver", str(ctx.exception))
 
     def test_build_command_system_auth_missing_pam(self):
         store = self._make_store()

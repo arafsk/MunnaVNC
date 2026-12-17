@@ -1,6 +1,13 @@
 # Roadmap — FreeVNC Server
 
-## v0.1 Prototype (current)
+## v0.2 Wayland release (current)
+- Wayland backend via TigerVNC 1.16.2 `w0vncserver` (bundled in AppImage)
+- GNOME/KDE xdg-desktop-portal RemoteDesktop/ScreenCast support with local consent prompt
+- Native wlroots support (Sway/Hyprland/Wayfire) via screencopy + virtual input
+- Same TLSVnc / TLSPlain PAM auth, port, password, logs, and UI as X11
+- Headless Sway integration test + AppImage clean-container verification
+
+## v0.1 Prototype
 - Linux X11 server AppImage
 - TigerVNC `x0vncserver` engine
 - Master password (TLSVnc) + optional Linux `$USER` PAM password (TLSPlain)
@@ -22,11 +29,7 @@
 - App UI shows public address/status; prebuilt VNC clients connect normally
 - Performance tuning and direct-vs-relay preference
 
-## v0.4 Wayland backend
-- wlroots/wayvnc integration; GNOME/KDE portal-based backends where possible
-- Clear per-desktop support detection and consent flow
-
-## v0.5 Viewer features / protocol extensions
+## v0.4 Viewer features / protocol extensions
 - File transfer, chat, annotation, remote printing, audio, screen recording
 - Multi-monitor selection, clipboard sync, session features
 - Code Connect-style one-time guest codes (requires relay service)

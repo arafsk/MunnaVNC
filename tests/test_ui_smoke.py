@@ -67,6 +67,7 @@ class FakeEngine:
             "port": int(self.config.get("port", 5900)),
             "auth_mode": self.config.get("auth_mode", "master"),
             "x0vncserver": "/usr/bin/x0vncserver",
+            "w0vncserver": "/usr/bin/w0vncserver",
             "vncpasswd": "/usr/bin/vncpasswd",
             "openssl": "/usr/bin/openssl",
             "pam_service": "tigervnc",

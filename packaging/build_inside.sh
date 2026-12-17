@@ -106,6 +106,12 @@ x0_real = shutil.which("X0tigervnc") or ("/usr/bin/X0tigervnc" if Path("/usr/bin
 if not x0_real:
     raise SystemExit("ERROR: X0tigervnc binary not found (install tigervnc-scraping-server)")
 tool_sources.append(("x0vncserver", x0_real, "x0tigervnc"))
+w0_real = shutil.which("w0vncserver") or (
+    "/usr/local/bin/w0vncserver" if Path("/usr/local/bin/w0vncserver").is_file() else None
+)
+if not w0_real:
+    raise SystemExit("ERROR: w0vncserver binary not found (build TigerVNC 1.16.2 w0vncserver)")
+tool_sources.append(("w0vncserver", w0_real, "w0vncserver"))
 for tool in ("vncpasswd", "openssl"):
     source = shutil.which(tool)
     if not source:

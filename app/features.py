@@ -131,8 +131,8 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "wayland",
         "Wayland backend",
-        "Full-desktop capture and input for Wayland compositors and portals.",
-        "coming_soon",
+        "TigerVNC w0vncserver capture and input for GNOME/KDE portals and wlroots compositors.",
+        "active",
         "display",
         "◐",
     ),

@@ -5,6 +5,7 @@
 | Component | Purpose | License / note |
 |---|---|---|
 | TigerVNC `x0vncserver` (Debian package `tigervnc-scraping-server`) | Native X11 screen capture, input injection, RFB/VeNCrypt server | Open source (GPL-family; check `/usr/share/doc/tigervnc-scraping-server/copyright` in build OS). Bundling in AppImage requires GPL compliance: include license text and offer corresponding source. |
+| TigerVNC `w0vncserver` (built from TigerVNC 1.16.2 source) | Wayland screen capture/input via xdg-desktop-portal RemoteDesktop/ScreenCast or wlroots protocols, plus RFB/VeNCrypt | Same TigerVNC GPL license; builder compiles it in Debian bookworm for the target arch and applies `packaging/patches/w0vncserver-no-keyboard.py` (null-keyboard guard on headless seats). |
 | TigerVNC `vncpasswd` | Creates TigerVNC password file from stdin (`vncpasswd -f`) | Same TigerVNC project/license. |
 | OpenSSL (`openssl`) | Generate local self-signed TLS key/certificate | Apache-style OpenSSL license; bundled binary/libs in AppImage or detected on host. |
 | Python 3 | App runtime | PSF License. |
@@ -21,6 +22,7 @@
 
 ## TigerVNC options used
 
+- `w0vncserver` (TigerVNC 1.16.2, built in Dockerfile) shares `-rfbport`, `-desktop`, `-X509Key`, `-X509Cert`, `-PasswordFile`, `-SecurityTypes`, `-PAMService`, `-PlainUsers`; it has no `-display`/`-fg`/`-verbose`. It auto-selects portal RemoteDesktop/ScreenCast when available, else wlroots protocols.
 - `x0vncserver` usage observed in Debian bookworm (TigerVNC 1.12.0):
   - `-display :N`
   - `-rfbport <port>`

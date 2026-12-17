@@ -26,6 +26,12 @@
    - checks viewer log for successful RFB/VeNCrypt connection and server listening port;
    - checks master-password auth with `vncviewer`; validates engine stop cleans up process.
 
+   **Wayland integration (`tests/integration_wayland.py`)**
+   - starts headless Sway (`WLR_BACKENDS=headless WLR_RENDERER=pixman`) inside `dbus-run-session`;
+   - runs `ServerEngine` in Wayland mode so it launches `w0vncserver`;
+   - connects with real `vncviewer` using TLSVnc and checks VeNCrypt handshake;
+   - verifies engine stop releases the port. (GNOME/KDE portal mode uses the same TigerVNC binary; live GNOME/KDE portal consent is not available in the headless container.)
+
 4. **System-password (TLSPlain/PAM) test**
    - In container, creates user `tester` with password, runs engine in system-auth mode with `-PAMService tigervnc` (installed by Debian package) + `-PlainUsers tester`;
    - verifies connection using a small Python RFB client implementing VeNCrypt TLSPlain auth over TLS, or TigerVNC viewer prompt automation;
@@ -39,6 +45,7 @@
 ## Manual test plan
 
 - Launch app in an X11 session: verify first-run password generated, address shown.
+- Launch app in a Wayland session (GNOME/KDE): verify Display page shows Wayland supported, start server, connect viewer, approve local screen-sharing prompt, and control desktop. On Sway/Hyprland no portal prompt should appear.
 - Start server: verify listening socket `ss -ltnp | grep 5900`.
 - Connect from TigerVNC Viewer on another machine: enter `<ip>:5900`, accept self-signed TLS, enter master password → see desktop and control mouse/keyboard.
 - Toggle Linux `$USER` auth: restart, connect with TigerVNC Viewer, choose VeNCrypt TLSPlain, enter username + Linux password.
