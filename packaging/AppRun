@@ -1,0 +1,10 @@
+#!/bin/sh
+# AppImage launcher for FreeVNC Server
+set -e
+case "$0" in
+  */*) SELF_DIR=$(CDPATH= cd -- "${0%/*}" && pwd -P) ;;
+  *) SELF_DIR=$(pwd -P) ;;
+esac
+export FREEVNC_BIN_DIR="$SELF_DIR/usr/bin"
+export FREEVNC_BUNDLED=1
+exec "$SELF_DIR/usr/bin/freevnc-server/freevnc-server" "$@"

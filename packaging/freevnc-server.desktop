@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FreeVNC Server
+Comment=Free Linux X11 VNC server (TigerVNC engine)
+Exec=freevnc-server
+Icon=freevnc-server
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupNotify=true
+StartupWMClass=freevnc-server

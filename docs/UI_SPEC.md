@@ -1,0 +1,92 @@
+# UI Specification — FreeVNC Server Prototype
+
+## Layout
+
+- Window size: 1180×780 minimum 980×680.
+- Dark theme (`#0f141b` background, `#151c26` cards, `#4f8cff` accent, `#22c55e` success, `#f59e0b` warning).
+- Left sidebar: brand mark + "FreeVNC Server" + version; navigation items:
+  - Dashboard
+  - Connection
+  - Authentication
+  - Network
+  - Display
+  - Session Features
+  - Logs
+  - Settings
+  - About
+- Top bar: page title, server status pill, Start / Stop Server primary button.
+- Main area: scrollable page with cards, stats, switches, buttons, badges.
+
+## Pages and interactions
+
+### Dashboard
+- Banner if Wayland/unsupported or missing display.
+- Hero card: server status, start/stop button, LAN address with Copy, master password with Show/Hide + Copy.
+- Stats: Server state, Clients connected, Display, Port.
+- Quick actions: Change master password (dialog), Manage authentication (navigate), Copy connection string, Tunnel & Mesh (Coming Soon).
+- Capability list with status badges:
+  - Active: Direct LAN server, TLS encryption, Master password, System `$USER` password via PAM (when service available), Logs, Auto-start.
+  - Coming soon: Automatic tunnel, Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Wayland, Mobile/Windows client.
+
+### Connection
+- LAN addresses list with copy button per address; primary address highlighted.
+- Port spin button + Apply & Restart.
+- Connection string display (`host:port`).
+- Client instructions for TigerVNC Viewer.
+- Firewall note.
+
+### Authentication
+- Master password card: show current, reveal/hide, entry + Save (max 8 chars; explanation shown).
+- Linux `$USER` password toggle (`Gtk.Switch`): when on, server uses TLSPlain + PAM service detected (shows service name and username); when off, master password only (TLSVnc).
+- Changing auth mode restarts server if running.
+- Note about TigerVNC preferences and no-account design.
+
+### Network
+- Direct/LAN card: Active badge, address, copy button, explanation (no port forwarding on LAN).
+- Automatic Tunnel card: Coming Soon button.
+- Mesh Network card: Coming Soon button.
+- Code Connect card: Coming Soon button.
+- Note explaining why prebuilt VNC clients require direct LAN or relay endpoint later.
+
+### Display
+- Session detection card: X11/Wayland/none, DISPLAY value, supported/unsupported status.
+- Monitors card: `xrandr --listmonitors` output if available.
+- Multi-monitor selection / geometry: Coming Soon button.
+- Wayland backend: Coming Soon button.
+
+### Session Features
+- Grid/list of feature cards:
+  - File Transfer (Coming Soon)
+  - Multi-monitor selection (Coming Soon)
+  - Code Connect one-time codes (Coming Soon)
+  - Audio streaming (Coming Soon)
+  - Chat (Coming Soon)
+  - Annotation (Coming Soon)
+  - Screen recording (Coming Soon)
+  - Remote printing (Coming Soon)
+  - Clipboard sync (Coming Soon)
+  - On-Demand Assist (Coming Soon)
+- Each card has description and a button that opens the Coming Soon dialog.
+- Clipboard basic behavior is handled by the VNC engine when client requests it; sync UI controls remain Coming Soon.
+
+### Logs
+- Monospace text view with recent log lines; Refresh and Clear buttons; path shown.
+
+### Settings
+- Auto-start switch (creates/removes XDG autostart entry).
+- Start server when app opens switch (stored config).
+- Reset server settings button (confirm dialog; restores defaults and regenerates password).
+- Config folder path display.
+
+### About
+- App name/version, engine info (TigerVNC `x0vncserver`), prototype status.
+- License notices button (shows TigerVNC GPL notice text).
+- Check for updates: Coming Soon.
+
+## Coming Soon dialog
+
+- Title: feature name
+- Body: "This feature is planned for a future FreeVNC build. The UI is ready; backend support will be added later."
+- Shows current status badge `Coming Soon`.
+- Close button.
+- Implemented once in `app/ui/widgets.py:show_coming_soon()` and reused by all placeholder buttons.

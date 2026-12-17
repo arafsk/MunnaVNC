@@ -1,0 +1,163 @@
+"""GTK UI smoke tests. Run under a display or xvfb-run on Linux."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+try:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    GTK_AVAILABLE = True
+except Exception:  # pragma: no cover
+    GTK_AVAILABLE = False
+
+
+class FakeEngine:
+    def __init__(self, config):
+        self.config = config
+        self._running = False
+        self.log_file = config.log_file
+        self.last_error = None
+        self._on_log = None
+        self.started = 0
+        self.stopped = 0
+
+    def is_running(self):
+        return self._running
+
+    def start(self):
+        self.started += 1
+        self._running = True
+        return int(self.config.get("port", 5900))
+
+    def stop(self):
+        self.stopped += 1
+        self._running = False
+
+    def reload_if_running(self):
+        if self._running:
+            self.stop()
+            self.start()
+
+    def client_count(self):
+        return 1 if self._running else 0
+
+    def tail_log(self, lines=200):
+        return "fake log line\n" * 2
+
+    def clear_log(self):
+        pass
+
+    def diagnostics(self):
+        return {
+            "running": self._running,
+            "pid": 123 if self._running else None,
+            "port": int(self.config.get("port", 5900)),
+            "auth_mode": self.config.get("auth_mode", "master"),
+            "x0vncserver": "/usr/bin/x0vncserver",
+            "vncpasswd": "/usr/bin/vncpasswd",
+            "openssl": "/usr/bin/openssl",
+            "pam_service": "tigervnc",
+            "openssl_missing": False,
+        }
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "GTK/PyGObject not available")
+class TestUiSmoke(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.bin_dir = self.tmp / "bin"
+        self.bin_dir.mkdir()
+        fake = self.bin_dir / "vncpasswd"
+        fake.write_text("#!/bin/sh\nprintf '12345678'\n")
+        fake.chmod(0o755)
+        self._old_env = {}
+        for key, val in {
+            "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
+            "FREEVNC_BIN_DIR": str(self.bin_dir),
+            "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
+            "HOME": str(self.tmp),
+        }.items():
+            self._old_env[key] = os.environ.get(key)
+            os.environ[key] = val
+
+        from app.config import ConfigStore
+        from app.ui.app_window import MainWindow
+
+        self.config = ConfigStore(Path(self.tmp / "cfg"))
+        self.engine = FakeEngine(self.config)
+        self.window = MainWindow(self.config, self.engine, auto_refresh=False)
+        self.window.show_all()
+        self.window.refresh()
+
+    def tearDown(self):
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+        for key, val in self._old_env.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self._tmp.cleanup()
+
+    def _pump(self):
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+
+    def test_all_pages_build_and_switch(self):
+        from app.ui.app_window import PAGE_DEFS
+
+        for key, _title, _icon in PAGE_DEFS:
+            self.window.show_page(key)
+            self._pump()
+            self.assertEqual(self.window.stack.get_visible_child_name(), key)
+            self.assertTrue(self.window.page_title_label.get_text())
+
+    def test_start_stop_buttons_call_engine(self):
+        self.window.start_server()
+        self._pump()
+        self.assertTrue(self.engine.is_running())
+        self.assertEqual(self.engine.started, 1)
+        self.window.stop_server()
+        self._pump()
+        self.assertFalse(self.engine.is_running())
+        self.assertEqual(self.engine.stopped, 1)
+
+    def test_coming_soon_dialog_opens_and_closes(self):
+        self.window.trigger_coming_soon("file_transfer", auto_close_ms=80)
+        self._pump()
+        # If dialog.run returned, the flow completed without exception.
+
+    def test_auth_toggle_switches_config(self):
+        with unittest.mock.patch("app.ui.app_window.detect_pam_service", return_value="tigervnc"):
+            self.window.auth_switch.set_active(True)
+            self._pump()
+            self.assertEqual(self.config.get("auth_mode"), "system")
+            self.window.auth_switch.set_active(False)
+            self._pump()
+            self.assertEqual(self.config.get("auth_mode"), "master")
+
+    def test_save_master_password(self):
+        self.window.master_entry.set_text("abcd1234")
+        self.window.save_master_password()
+        self._pump()
+        self.assertEqual(self.config.get("master_password"), "abcd1234")
+
+
+if __name__ == "__main__":
+    unittest.main()

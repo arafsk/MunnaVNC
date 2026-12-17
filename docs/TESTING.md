@@ -1,0 +1,52 @@
+# Testing Guide — FreeVNC Server
+
+## Test layers
+
+1. **Unit tests (`tests/test_core.py`)**
+   - config defaults/save/load, master password validation/generation, autostart file creation (temp HOME),
+   - auth helpers (PAM service detection mocked, vncpasswd wrapping via fake binary),
+   - network helpers (free port selection, /proc parser, connection string),
+   - engine session detection and command construction (mock/monkeypatched).
+   - Run anywhere with Python 3:  
+     `python3 -m unittest discover -s tests -p 'test_core.py' -v`
+
+2. **UI smoke test (`tests/test_ui_smoke.py`)** — inside Linux with Xvfb
+   - launches `MainWindow` under Xvfb,
+   - visits every page in the sidebar,
+   - calls `show_coming_soon` for a future feature,
+   - verifies Start/Stop controls call engine (with fake engine),
+   - asserts no exceptions and window/build success.
+   - Run in container via `scripts/test_linux.sh`.
+
+3. **Linux integration test (`tests/integration_linux.sh`)** — Docker container
+   - installs `tigervnc-scraping-server`, `tigervnc-viewer`, `xvfb`, `xauth`, `python3-gi`, GTK3, `openssl`;
+   - starts `Xvfb :99`;
+   - runs `ServerEngine` against the real TigerVNC `x0vncserver`;
+   - connects from real `vncviewer` using the generated password file and `TLSVnc`;
+   - checks viewer log for successful RFB/VeNCrypt connection and server listening port;
+   - checks master-password auth with `vncviewer`; validates engine stop cleans up process.
+
+4. **System-password (TLSPlain/PAM) test**
+   - In container, creates user `tester` with password, runs engine in system-auth mode with `-PAMService tigervnc` (installed by Debian package) + `-PlainUsers tester`;
+   - verifies connection using a small Python RFB client implementing VeNCrypt TLSPlain auth over TLS, or TigerVNC viewer prompt automation;
+   - verifies wrong password is rejected and right password accepted.
+
+5. **AppImage smoke test**
+   - builds AppImage in Docker via `packaging/build_appimage.sh`;
+   - runs `FreeVNC-Server-<arch>.AppImage --appimage-extract-and-run --version` in a clean container;
+   - launches UI under Xvfb and captures screenshot(s) for visual inspection.
+
+## Manual test plan
+
+- Launch app in an X11 session: verify first-run password generated, address shown.
+- Start server: verify listening socket `ss -ltnp | grep 5900`.
+- Connect from TigerVNC Viewer on another machine: enter `<ip>:5900`, accept self-signed TLS, enter master password → see desktop and control mouse/keyboard.
+- Toggle Linux `$USER` auth: restart, connect with TigerVNC Viewer, choose VeNCrypt TLSPlain, enter username + Linux password.
+- Stop server: verify process gone and port closed.
+- Click every Coming Soon button across Network, Display, Session Features, About: verify one consistent modal appears.
+- Toggle Auto-start: verify `~/.config/autostart/freevnc-server.desktop` created/removed.
+- Check logs page updates and server errors surface in UI.
+
+## Current automated results
+
+See [TESTING_REPORT.md](TESTING_REPORT.md) for the recorded results from the prototype build (unit, UI smoke, real TigerVNC master/password PAM connections, and clean-container AppImage end-to-end test).

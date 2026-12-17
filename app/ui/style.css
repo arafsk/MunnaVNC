@@ -1,0 +1,402 @@
+/* FreeVNC Server — dark modern GTK3 theme */
+
+window, dialog, messagedialog {
+    background-color: #0f141b;
+    color: #e8eef7;
+    font-family: "Inter", "Cantarell", "DejaVu Sans", sans-serif;
+    font-size: 14px;
+}
+
+dialog .dialog-body, messagedialog .dialog-body {
+    background-color: #121923;
+    color: #e8eef7;
+}
+
+.sidebar {
+    background-color: #0b1017;
+    border-right: 1px solid #1d2837;
+    padding: 18px 14px;
+}
+
+.brand-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #f4f8ff;
+}
+
+.brand-subtitle {
+    font-size: 11px;
+    color: #7f8da3;
+}
+
+.brand-mark {
+    background-image: linear-gradient(135deg, #3b7cff, #22c55e);
+    border-radius: 12px;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 16px;
+}
+
+.sidebar-section {
+    color: #627187;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+.nav-button {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 9px;
+    color: #aab7c9;
+    padding: 9px 12px;
+    box-shadow: none;
+    text-shadow: none;
+    font-weight: 500;
+    font-size: 13px;
+}
+
+.nav-button:hover {
+    background-color: #141d29;
+    color: #eef4ff;
+}
+
+.nav-button.nav-active {
+    background-color: #1a2a44;
+    color: #ffffff;
+    font-weight: 700;
+    border-left: 3px solid #4f8cff;
+}
+
+.sidebar-footer {
+    color: #617086;
+    font-size: 11px;
+}
+
+.topbar {
+    background-color: #0f141b;
+    border-bottom: 1px solid #1d2837;
+    padding: 16px 24px;
+}
+
+.page-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #f4f8ff;
+}
+
+.toast {
+    color: #8fdca8;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.content-area {
+    background-color: #0f141b;
+}
+
+.page {
+    padding: 22px 24px 30px 24px;
+}
+
+.card {
+    background-color: #151c26;
+    border: 1px solid #243041;
+    border-radius: 12px;
+    padding: 16px 18px;
+}
+
+.card-hero {
+    background-image: linear-gradient(135deg, #16233a, #121b27);
+    border: 1px solid #2c4367;
+    border-radius: 14px;
+    padding: 20px 22px;
+}
+
+.card-coming {
+    background-color: #151c26;
+    border: 1px dashed #33445c;
+    border-radius: 12px;
+    padding: 16px 18px;
+}
+
+.card-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #f1f6fd;
+}
+
+.card-subtitle {
+    font-size: 12px;
+    color: #8795aa;
+}
+
+.hero-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.hero-value {
+    font-size: 16px;
+    font-weight: 700;
+    color: #dce9ff;
+}
+
+.section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #9fb0c6;
+    letter-spacing: 0.3px;
+}
+
+.muted {
+    color: #8795aa;
+    font-size: 12px;
+}
+
+.body {
+    color: #c3cedd;
+    font-size: 13px;
+}
+
+.mono {
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 12px;
+    color: #d7e3f4;
+}
+
+.banner-warning {
+    background-color: #3a2a12;
+    border: 1px solid #8a5a16;
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: #fbd38d;
+    font-size: 12px;
+}
+
+.banner-info {
+    background-color: #13273f;
+    border: 1px solid #2d5d91;
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: #b9dcff;
+    font-size: 12px;
+}
+
+.badge {
+    border-radius: 99px;
+    padding: 3px 9px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}
+
+.badge-success {
+    background-color: #143b27;
+    color: #7ee2a4;
+    border: 1px solid #1f6b43;
+}
+
+.badge-warning {
+    background-color: #3c2d12;
+    color: #f6c56b;
+    border: 1px solid #7a5a1e;
+}
+
+.badge-info {
+    background-color: #162f4d;
+    color: #8ec5ff;
+    border: 1px solid #2f5c8f;
+}
+
+.badge-muted {
+    background-color: #1c2532;
+    color: #9ba9bd;
+    border: 1px solid #2c3a4d;
+}
+
+.badge-danger {
+    background-color: #3d1a1f;
+    color: #ff9aa6;
+    border: 1px solid #7b2e38;
+}
+
+.status-pill {
+    border-radius: 99px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.status-running {
+    background-color: #143b27;
+    color: #7ee2a4;
+    border: 1px solid #1f6b43;
+}
+
+.status-stopped {
+    background-color: #222b38;
+    color: #9aa8bd;
+    border: 1px solid #36475e;
+}
+
+.status-error {
+    background-color: #3d1a1f;
+    color: #ff9aa6;
+    border: 1px solid #7b2e38;
+}
+
+button {
+    background-image: none;
+    box-shadow: none;
+    text-shadow: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.btn-primary {
+    background-color: #2f7df6;
+    color: #ffffff;
+    border: 1px solid #4b93ff;
+}
+
+.btn-primary:hover {
+    background-color: #3c8cff;
+}
+
+.btn-success {
+    background-color: #19a35b;
+    color: #ffffff;
+    border: 1px solid #31c173;
+}
+
+.btn-success:hover {
+    background-color: #22b56a;
+}
+
+.btn-danger {
+    background-color: #b33a46;
+    color: #ffffff;
+    border: 1px solid #db5663;
+}
+
+.btn-danger:hover {
+    background-color: #c94451;
+}
+
+.btn-secondary {
+    background-color: #1c2634;
+    color: #dce6f4;
+    border: 1px solid #33445c;
+}
+
+.btn-secondary:hover {
+    background-color: #243246;
+}
+
+.btn-ghost {
+    background-color: transparent;
+    color: #9fb4d0;
+    border: 1px solid #2a3a4f;
+}
+
+.btn-ghost:hover {
+    background-color: #182332;
+    color: #ffffff;
+}
+
+.btn-coming {
+    background-color: #2a2314;
+    color: #f5c76b;
+    border: 1px solid #6e5421;
+}
+
+.btn-coming:hover {
+    background-color: #3a301a;
+}
+
+entry {
+    background-color: #0e151f;
+    color: #eef4ff;
+    border: 1px solid #2b3b52;
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+entry:focus {
+    border-color: #4f8cff;
+}
+
+spinbutton {
+    background-color: #0e151f;
+    color: #eef4ff;
+    border: 1px solid #2b3b52;
+    border-radius: 8px;
+    padding: 4px 6px;
+}
+
+textview {
+    background-color: #0b1118;
+    color: #c9d7ea;
+    border: 1px solid #223044;
+    border-radius: 8px;
+}
+
+switch {
+    background-color: #263345;
+    border-radius: 99px;
+}
+
+switch:checked {
+    background-color: #2f7df6;
+}
+
+.stat-value {
+    font-size: 20px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.stat-label {
+    font-size: 11px;
+    color: #8190a6;
+    font-weight: 600;
+}
+
+.nav-icon {
+    font-size: 14px;
+}
+
+.feature-icon {
+    font-size: 20px;
+}
+
+.dialog-body {
+    padding: 20px;
+    background-color: #121923;
+    color: #e8eef7;
+}
+
+.dialog-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.dialog-text {
+    font-size: 13px;
+    color: #b8c5d8;
+}
+
+.dialog-note {
+    background-color: #1b2635;
+    border: 1px solid #2d3f56;
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: #9fb4d0;
+    font-size: 12px;
+}
