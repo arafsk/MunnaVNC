@@ -66,6 +66,7 @@ class FakeEngine:
             "pid": 123 if self._running else None,
             "port": int(self.config.get("port", 5900)),
             "auth_mode": self.config.get("auth_mode", "master"),
+            "listen_mode": self.config.get("listen_mode", "lan"),
             "x0vncserver": "/usr/bin/x0vncserver",
             "w0vncserver": "/usr/bin/w0vncserver",
             "vncpasswd": "/usr/bin/vncpasswd",
@@ -158,6 +159,22 @@ class TestUiSmoke(unittest.TestCase):
         self.window.save_master_password()
         self._pump()
         self.assertEqual(self.config.get("master_password"), "abcd1234")
+
+    def test_listen_switch_switches_config(self):
+        with unittest.mock.patch(
+            "app.ui.app_window.detect_firewall",
+            return_value=unittest.mock.Mock(summary="Firewall check stubbed", command=None),
+        ):
+            self.window.listen_switch.set_active(False)
+            self._pump()
+            self.assertEqual(self.config.get("listen_mode"), "localhost")
+            self.window.listen_switch.set_active(True)
+            self._pump()
+            self.assertEqual(self.config.get("listen_mode"), "lan")
+        from app import audit
+
+        text = audit.tail(self.config.dir)
+        self.assertIn("listen_mode_changed", text)
 
 
 if __name__ == "__main__":

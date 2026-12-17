@@ -24,6 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "start_on_launch": False,
     "autostart": False,
     "desktop_name": "",
+    "listen_mode": "lan",  # "lan" | "localhost"
     "first_run": True,
 }
 
@@ -41,6 +42,7 @@ class ConfigStore:
         self.path = self.dir / "config.json"
         self.password_file = self.dir / "passwd.vnc"
         self.log_file = self.dir / "server.log"
+        self.audit_file = self.dir / "audit.log"
         self.tls_dir = self.dir / "tls"
         self.data: dict[str, Any] = dict(DEFAULTS)
         self.load()

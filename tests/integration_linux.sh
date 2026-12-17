@@ -22,6 +22,29 @@ python3 -m unittest discover -s tests -p 'test_core.py' -v
 echo "==> UI smoke tests"
 python3 -m unittest tests/test_ui_smoke.py -v
 
+echo "==> Headless CLI smoke test (--headless --port 5914 --listen localhost)"
+rm -rf /tmp/freevnc-headless-home && mkdir -p /tmp/freevnc-headless-home
+env \
+  DISPLAY=:99 \
+  HOME=/tmp/freevnc-headless-home \
+  XDG_CONFIG_HOME=/tmp/freevnc-headless-home/.config \
+  XDG_SESSION_TYPE=x11 \
+  python3 -m app --headless --port 5914 --listen localhost >/tmp/freevnc-headless.log 2>&1 &
+HEADLESS_PID=$!
+for _ in $(seq 1 40); do
+  grep -q "listening on 127.0.0.1:5914" /tmp/freevnc-headless.log 2>/dev/null && break
+  sleep 0.25
+done
+cat /tmp/freevnc-headless.log
+grep -q "listening on 127.0.0.1:5914" /tmp/freevnc-headless.log
+(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep "127.0.0.1:5914"
+stat -c '%a' /tmp/freevnc-headless-home/.config/freevnc-server/audit.log | grep -q 600
+grep -q "server_started" /tmp/freevnc-headless-home/.config/freevnc-server/audit.log
+kill -TERM "$HEADLESS_PID"
+wait "$HEADLESS_PID"
+grep -q "server_stopped" /tmp/freevnc-headless-home/.config/freevnc-server/audit.log
+echo "PASS headless CLI start/stop + audit log"
+
 echo "==> Linux engine integration test (x0vncserver + vncviewer TLSVnc)"
 python3 tests/integration_engine.py
 

@@ -1,4 +1,4 @@
-# Requirements — FreeVNC Server v0.2 Prototype
+# Requirements — FreeVNC Server v0.3 Prototype
 
 ## Functional requirements
 
@@ -17,13 +17,18 @@
 | FR-11 | Every planned feature button exists and opens a consistent Coming Soon dialog. | Implemented |
 | FR-12 | Package as a single AppImage with bundled engine binaries (`x0vncserver`, `w0vncserver`, `vncpasswd`, `openssl`) and Python/GTK runtime. | Packaging script implemented; built artifacts tested in Linux containers |
 | FR-13 | Wayland sessions use TigerVNC `w0vncserver`: GNOME/KDE via xdg-desktop-portal RemoteDesktop/ScreenCast (with local consent prompt), wlroots compositors via screencopy + virtual input. | Implemented |
+| FR-14 | Network page access-scope switch: LAN (all interfaces) or localhost-only (`-interface 127.0.0.1`); address/copy UI reflects the mode. | Implemented |
+| FR-15 | Firewall diagnostics detect ufw/firewalld and present a copyable allow-port command; localhost mode notes no LAN rule is needed. | Implemented |
+| FR-16 | Both TigerVNC engines receive explicit brute-force limits (`-BlacklistThreshold 5`, `-BlacklistTimeout 30`). | Implemented |
+| FR-17 | Append security-relevant events to a 0600 `audit.log` (never passwords) and display it on the Logs page. | Implemented |
+| FR-18 | Headless/service CLI: `--headless`, `--port`, `--listen`; clean SIGINT/SIGTERM shutdown. | Implemented |
 
 ## Non-functional requirements
 
 - **Performance:** UI never proxies VNC traffic; engine is native TigerVNC. Direct connection by default.
 - **Simplicity:** no account, no cloud config required, no manual port forwarding for LAN use.
 - **Compatibility:** TigerVNC Viewer first. Standard RFB/VeNCrypt `TLSVnc`/`TLSPlain`.
-- **Security:** TLS on all connections; password files mode 0600; config dir mode 0700; no plaintext passwords in logs; failed auth handled by TigerVNC/PAM.
+- **Security:** TLS on all connections; password files mode 0600; config dir mode 0700; audit log mode 0600; no plaintext passwords in logs/audit; failed auth handled by TigerVNC/PAM with per-host blacklist; optional localhost-only bind.
 - **Portability:** AppImage targets mainstream glibc distros (Ubuntu/Debian/Fedora/Arch family). Alpine/musl is out of scope.
 - **X11 and Wayland:** session detection chooses `x0vncserver` or `w0vncserver`; both use the same TLS/password/PAM model. Pixels and input remain inside native TigerVNC.
 

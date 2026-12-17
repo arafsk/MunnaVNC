@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import stat
 import sys
@@ -14,7 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import auth, config, engine, features, network, paths  # noqa: E402
+from app import audit, auth, config, engine, features, firewall, network, paths  # noqa: E402
+from app import main as app_main  # noqa: E402
 
 
 class FakeVncPasswdMixin:
@@ -87,6 +90,8 @@ class TestConfig(FakeVncPasswdMixin, unittest.TestCase):
         store = config.ConfigStore(Path(self.tmp / "cfg"))
         self.assertEqual(store.get("port"), 5900)
         self.assertEqual(store.get("auth_mode"), "master")
+        self.assertEqual(store.get("listen_mode"), "lan")
+        self.assertEqual(store.audit_file, store.dir / "audit.log")
         store.set("port", 5905)
         again = config.ConfigStore(Path(self.tmp / "cfg"))
         self.assertEqual(again.get("port"), 5905)
@@ -288,6 +293,34 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
                 eng.build_command(session)
         self.assertIn("w0vncserver", str(ctx.exception))
 
+    def test_build_command_hardening_flags_default_lan(self):
+        store = self._make_store()
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            cmd = eng.build_command(FakeSession())
+        self.assertNotIn("-interface", cmd)
+        self.assertEqual(cmd[cmd.index("-BlacklistThreshold") + 1], "5")
+        self.assertEqual(cmd[cmd.index("-BlacklistTimeout") + 1], "30")
+
+    def test_build_command_localhost_bind_x11(self):
+        store = self._make_store()
+        store.set("listen_mode", "localhost")
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            cmd = eng.build_command(FakeSession())
+        self.assertEqual(cmd[cmd.index("-interface") + 1], "127.0.0.1")
+
+    def test_build_command_localhost_bind_wayland(self):
+        store = self._make_store()
+        store.set("listen_mode", "localhost")
+        eng = engine.ServerEngine(store)
+        session = FakeSession(session_type="wayland", display="wayland-0")
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            cmd = eng.build_command(session)
+        self.assertEqual(cmd[0], "/usr/bin/w0vncserver")
+        self.assertEqual(cmd[cmd.index("-interface") + 1], "127.0.0.1")
+        self.assertEqual(cmd[cmd.index("-BlacklistThreshold") + 1], "5")
+
     def test_build_command_system_auth_missing_pam(self):
         store = self._make_store()
         store.set("auth_mode", "system")
@@ -320,6 +353,10 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
         self.assertNotIn("-fg", cmd)
         self.assertNotIn("-verbose", cmd)
 
+    def test_find_free_port_honors_host(self):
+        port = network.find_free_port(45100, 45150, host="127.0.0.1")
+        self.assertTrue(network.port_available(port, host="127.0.0.1"))
+
     def test_clean_subprocess_env_removes_internal_libs(self):
         env = {"LD_LIBRARY_PATH": "/tmp/foo/_internal:/opt/lib:/tmp/bar", "DISPLAY": ":9"}
         with mock.patch.dict(os.environ, env, clear=True):
@@ -330,6 +367,152 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
             cleaned = paths.clean_subprocess_env({"DISPLAY": ":0"})
             self.assertNotIn("LD_LIBRARY_PATH", cleaned)
             self.assertEqual(cleaned.get("DISPLAY"), ":0")
+
+
+class TestAudit(FakeVncPasswdMixin, unittest.TestCase):
+    def test_record_tail_clear_and_permissions(self):
+        cfg = self.tmp / "cfg"
+        audit.record(cfg, "server_started", "port=5900")
+        audit.record(cfg, "auth_mode_changed", "master -> system")
+        path = audit.audit_file(cfg)
+        self.assertTrue(path.is_file())
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        text = audit.tail(cfg)
+        self.assertIn("server_started", text)
+        self.assertIn("auth_mode_changed", text)
+        self.assertEqual(audit.tail(cfg, limit=1).count("\n"), 0)
+        audit.clear(cfg)
+        self.assertEqual(audit.tail(cfg), "")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+
+class TestFirewall(unittest.TestCase):
+    def _proc(self, stdout="", stderr="", returncode=0):
+        return mock.Mock(stdout=stdout, stderr=stderr, returncode=returncode)
+
+    def test_localhost_mode_needs_no_firewall_rule(self):
+        with mock.patch.object(firewall.shutil, "which", side_effect=AssertionError("must not run")):
+            info = firewall.detect_firewall(5900, "localhost")
+        self.assertEqual(info.tool, "localhost")
+        self.assertIsNone(info.command)
+        self.assertIn("no firewall", info.summary.lower())
+
+    def test_ufw_active(self):
+        with mock.patch.object(
+            firewall.shutil, "which", side_effect=lambda n: "/usr/bin/ufw" if n == "ufw" else None
+        ), mock.patch.object(firewall, "_run_command", return_value=self._proc(stdout="Status: active\n")):
+            info = firewall.detect_firewall(5901)
+        self.assertEqual(info.tool, "ufw")
+        self.assertEqual(info.state, "active")
+        self.assertEqual(info.command, "sudo ufw allow 5901/tcp")
+
+    def test_ufw_permission_denied(self):
+        with mock.patch.object(
+            firewall.shutil, "which", side_effect=lambda n: "/usr/bin/ufw" if n == "ufw" else None
+        ), mock.patch.object(
+            firewall,
+            "_run_command",
+            return_value=self._proc(stderr="ERROR: You need to be root to run this script", returncode=1),
+        ):
+            info = firewall.detect_firewall(5902)
+        self.assertEqual(info.state, "unknown")
+        self.assertIn("5902/tcp", info.command or "")
+
+    def test_firewalld_running(self):
+        with mock.patch.object(
+            firewall.shutil,
+            "which",
+            side_effect=lambda n: "/usr/bin/firewall-cmd" if n == "firewall-cmd" else None,
+        ), mock.patch.object(firewall, "_run_command", return_value=self._proc(stdout="running\n")):
+            info = firewall.detect_firewall(5903)
+        self.assertEqual(info.tool, "firewalld")
+        self.assertEqual(info.state, "active")
+        self.assertIn("--add-port=5903/tcp", info.command or "")
+
+    def test_no_firewall_tools(self):
+        with mock.patch.object(firewall.shutil, "which", return_value=None):
+            info = firewall.detect_firewall(5904)
+        self.assertEqual(info.tool, "none")
+        self.assertIsNone(info.command)
+        self.assertIn("5904", info.summary)
+
+
+class TestCli(FakeVncPasswdMixin, unittest.TestCase):
+    def test_parse_args_headless_and_overrides(self):
+        args = app_main.parse_args(["--headless", "--port", "5910", "--listen", "localhost"])
+        self.assertTrue(args.headless)
+        self.assertEqual(args.port, 5910)
+        self.assertEqual(args.listen, "localhost")
+        with self.assertRaises(SystemExit):
+            app_main.parse_args(["--port", "80"])
+
+    def test_apply_cli_overrides_persists_and_audits(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        args = app_main.parse_args(["--port", "5907", "--listen", "localhost"])
+        changed = app_main.apply_cli_overrides(store, args)
+        self.assertEqual(changed, ["port", "listen_mode"])
+        self.assertEqual(store.get("port"), 5907)
+        self.assertEqual(store.get("listen_mode"), "localhost")
+        text = audit.tail(store.dir)
+        self.assertIn("cli_port_override", text)
+        self.assertIn("cli_listen_override", text)
+
+    def test_run_headless_unsupported_session(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        with mock.patch.object(app_main, "detect_session", return_value=FakeSession(supported=False)):
+            code = app_main.run_headless(store, engine.ServerEngine(store))
+        self.assertEqual(code, 1)
+
+    def test_run_headless_start_failure(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        eng = mock.Mock()
+        eng.start.side_effect = engine.EngineError("boom")
+        with mock.patch.object(app_main, "detect_session", return_value=FakeSession()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = app_main.run_headless(store, eng)
+        self.assertEqual(code, 1)
+
+    def test_run_headless_stops_when_parent_runtime_exits(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        store.set_master_password("abcd")
+        store.set("listen_mode", "localhost")
+        eng = mock.Mock()
+        eng.start.return_value = 5915
+        eng.is_running.return_value = True
+        # Initial parent is the wrapper (1234); after it dies the app is reparented.
+        with mock.patch.object(app_main, "detect_session", return_value=FakeSession()), \
+                mock.patch.object(app_main.signal, "signal"), \
+                mock.patch.object(app_main.os, "getppid", side_effect=[1234, 1]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = app_main.run_headless(store, eng)
+        self.assertEqual(code, 0)
+        eng.stop.assert_called_once()
+
+    def test_run_headless_sigterm_stops_engine(self):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        store.set_master_password("abcd")
+        store.set("listen_mode", "localhost")
+        eng = mock.Mock()
+        eng.start.return_value = 5914
+        eng.is_running.return_value = True
+        handlers = {}
+
+        def fake_signal(sig, handler):
+            handlers[sig] = handler
+
+        def fake_sleep(_seconds):
+            handlers[app_main.signal.SIGTERM](None, None)
+
+        out = io.StringIO()
+        with mock.patch.object(app_main, "detect_session", return_value=FakeSession()), \
+                mock.patch.object(app_main.signal, "signal", side_effect=fake_signal), \
+                mock.patch.object(app_main.time, "sleep", side_effect=fake_sleep), \
+                contextlib.redirect_stdout(out):
+            code = app_main.run_headless(store, eng)
+        self.assertEqual(code, 0)
+        eng.stop.assert_called_once()
+        self.assertIn("5914", out.getvalue())
+        self.assertNotIn("abcd", out.getvalue())
 
 
 if __name__ == "__main__":

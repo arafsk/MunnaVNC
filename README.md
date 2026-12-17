@@ -2,17 +2,19 @@
 
 A lightweight, free-to-use Linux X11 and Wayland VNC server with a clean desktop UI, built on the open-source TigerVNC engine. No accounts, no cloud dependency, direct LAN connections, and clear "Coming Soon" placeholders for features planned for later builds.
 
-> Status: **v0.2.0 prototype**. The X11 and Wayland server backends, authentication modes, UI, tests, and AppImage packaging are implemented. Viewer-side/future features are present in the UI and open a consistent "Coming Soon" dialog.
+> Status: **v0.3.0 prototype**. The X11 and Wayland server backends, authentication modes, practical hardening controls, UI, tests, and AppImage packaging are implemented. Viewer-side/future features are present in the UI and open a consistent "Coming Soon" dialog.
 
 ## What works now
 
 - **Start / stop VNC server** from the app (wraps TigerVNC `x0vncserver` on X11 and `w0vncserver` on Wayland).
 - **X11 + Wayland support**: auto-detects the graphical session. Wayland uses TigerVNC's Wayland backend — GNOME/KDE via xdg-desktop-portal (approve the desktop screen-sharing prompt when the first viewer connects), and Sway/Hyprland/wlroots natively via screencopy + virtual input.
+- **Practical hardening**: LAN vs localhost-only access switch on the Network page, firewall detection with copyable `ufw`/`firewalld` allow-port commands, TigerVNC brute-force blacklist limits (5 failures / 30s per host), and a 0600 audit log shown on the Logs page. No privileged sudo/polkit firewall changes are run automatically.
+- **Headless/service CLI**: `python3 -m app --headless [--port 5900] [--listen lan|localhost]` runs the engine without GTK and stops cleanly on SIGINT/SIGTERM.
 - **Zero-config startup**: detects the display/session, picks a free port, generates TLS certificate, and shows the connection address.
 - **Master-password authentication**: TigerVNC TLSVnc (VeNCrypt) with a VNC password file; password can be viewed/changed in the app.
 - **Linux `$USER` password authentication**: toggle on to offer TigerVNC TLSPlain backed by PAM. TigerVNC Viewer prompts for the Linux username and password.
 - **Direct/LAN connection** with address copy.
-- **Logs**, **auto-start** toggle, **connection details**, and **feature roadmap** UI.
+- **Logs + audit log**, **auto-start** toggle, **connection details**, and **feature roadmap** UI.
 - **Professional UI structure** with sidebar navigation, cards, status indicators, dialogs, and consistent "Coming Soon" handling.
 
 ## Coming soon (visible in UI, buttons wired to Coming Soon dialog)
@@ -55,12 +57,18 @@ The AppImage directory (`dist/`) is gitignored and not committed.
 ## Run inside Linux (development)
 
 ```bash
-# On a Linux X11 session with dependencies installed:
+# On a Linux X11 or Wayland session with dependencies installed:
 python3 -m app
 
 # Or use the helper script:
 ./scripts/run_dev.sh
+
+# Headless/service mode (no GTK UI; Ctrl+C or SIGTERM stops cleanly):
+python3 -m app --headless --port 5900 --listen localhost
 ```
+
+`--port` and `--listen` persist to the config and are recorded in `audit.log`.
+`--listen localhost` binds TigerVNC to `127.0.0.1` only; `lan` allows LAN clients.
 
 ## Tests
 

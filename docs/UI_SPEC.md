@@ -40,10 +40,12 @@
 - Master password card: show current, reveal/hide, entry + Save (max 8 chars; explanation shown).
 - Linux `$USER` password toggle (`Gtk.Switch`): when on, server uses TLSPlain + PAM service detected (shows service name and username); when off, master password only (TLSVnc).
 - Changing auth mode restarts server if running.
-- Note about TigerVNC preferences and no-account design.
+- Note about TigerVNC preferences and no-account design, including the 5-failure/30-second per-host blacklist.
 
 ### Network
 - Direct/LAN card: Active badge, address, copy button, explanation (no port forwarding on LAN).
+- Access scope card: switch for LAN vs localhost-only (127.0.0.1); toggling saves config, audits, restarts server if running, and updates address/copy strings.
+- Firewall card: ufw/firewalld status/guidance, Check Firewall and Copy Firewall Command buttons; no sudo/polkit auto-open.
 - Automatic Tunnel card: Coming Soon button.
 - Mesh Network card: Coming Soon button.
 - Code Connect card: Coming Soon button.
@@ -71,9 +73,11 @@
 - Clipboard basic behavior is handled by the VNC engine when client requests it; sync UI controls remain Coming Soon.
 
 ### Logs
-- Monospace text view with recent log lines; Refresh and Clear buttons; path shown.
+- Server log card: monospace text view with recent log lines; Refresh, Clear Log, Copy Log; path shown.
+- Audit log card: 0600 security-event trail; Refresh Audit, Clear Audit, Copy Audit; path shown.
 
 ### Settings
+- Diagnostics includes listen mode and audit/log/tool paths.
 - Auto-start switch (creates/removes XDG autostart entry).
 - Start server when app opens switch (stored config).
 - Reset server settings button (confirm dialog; restores defaults and regenerates password).

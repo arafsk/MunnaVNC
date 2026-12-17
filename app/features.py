@@ -41,6 +41,22 @@ FEATURES: tuple[Feature, ...] = (
         "◉",
     ),
     Feature(
+        "listen_scope",
+        "LAN / localhost access control",
+        "Restrict the server to 127.0.0.1 or allow LAN connections, with firewall allow-port guidance.",
+        "active",
+        "security",
+        "⇄",
+    ),
+    Feature(
+        "audit_log",
+        "Audit log & brute-force limits",
+        "0600 audit trail of server/auth/settings events plus TigerVNC blacklist on repeated failed logins.",
+        "active",
+        "security",
+        "≡",
+    ),
+    Feature(
         "auto_tunnel",
         "Automatic tunnel",
         "Server connects out to a relay so prebuilt VNC clients can connect remotely without client setup.",

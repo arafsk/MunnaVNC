@@ -6,7 +6,9 @@
    - config defaults/save/load, master password validation/generation, autostart file creation (temp HOME),
    - auth helpers (PAM service detection mocked, vncpasswd wrapping via fake binary),
    - network helpers (free port selection, /proc parser, connection string),
-   - engine session detection and command construction (mock/monkeypatched).
+   - engine session detection and command construction (mock/monkeypatched),
+   - listen scope/blacklist flags, firewall detection, audit log 0600/permissions,
+   - CLI parsing/overrides and headless start/stop mocking.
    - Run anywhere with Python 3:  
      `python3 -m unittest discover -s tests -p 'test_core.py' -v`
 
@@ -25,6 +27,7 @@
    - connects from real `vncviewer` using the generated password file and `TLSVnc`;
    - checks viewer log for successful RFB/VeNCrypt connection and server listening port;
    - checks master-password auth with `vncviewer`; validates engine stop cleans up process.
+   - runs `python3 -m app --headless --port 5914 --listen localhost`, verifies loopback listener, audit log mode 0600/start/stop events, and clean SIGTERM shutdown.
 
    **Wayland integration (`tests/integration_wayland.py`)**
    - starts headless Sway (`WLR_BACKENDS=headless WLR_RENDERER=pixman`) inside `dbus-run-session`;
@@ -52,7 +55,11 @@
 - Stop server: verify process gone and port closed.
 - Click every Coming Soon button across Network, Display, Session Features, About: verify one consistent modal appears.
 - Toggle Auto-start: verify `~/.config/autostart/freevnc-server.desktop` created/removed.
-- Check logs page updates and server errors surface in UI.
+- Toggle Network > Access scope to localhost-only: verify address becomes `127.0.0.1`, LAN client is refused, and audit log records the change.
+- Click Check Firewall / Copy Firewall Command: verify ufw/firewalld guidance and copyable command.
+- Attempt 5 wrong passwords from a client host: verify temporary blacklist/timeout behavior.
+- Check Logs page server log + audit log update and errors surface in UI.
+- Run `python3 -m app --headless --port 5915 --listen localhost`; verify startup summary has no password, then Ctrl+C/SIGTERM stops server cleanly.
 
 ## Current automated results
 

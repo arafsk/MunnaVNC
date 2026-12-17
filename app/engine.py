@@ -11,10 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import audit
 from .auth import AuthError, current_username, detect_pam_service
 from .config import ConfigStore
 from .network import find_free_port, port_available
 from .paths import clean_subprocess_env, find_binary
+
+BLACKLIST_THRESHOLD = 5
+BLACKLIST_TIMEOUT = 30
 
 
 class EngineError(RuntimeError):
@@ -241,6 +245,9 @@ class ServerEngine:
         # w0vncserver takes neither flag.
         if not is_wayland and os.environ.get("FREEVNC_BUNDLED") != "1":
             cmd.extend(["-fg", "-verbose"])
+        listen_mode = str(self.config.get("listen_mode", "lan") or "lan")
+        if listen_mode == "localhost":
+            cmd.extend(["-interface", "127.0.0.1"])
         auth_mode = self.config.get("auth_mode", "master")
         if auth_mode == "system":
             pam_service = detect_pam_service()
@@ -262,6 +269,14 @@ class ServerEngine:
             )
         else:
             cmd.extend(["-SecurityTypes", "TLSVnc"])
+        cmd.extend(
+            [
+                "-BlacklistThreshold",
+                str(BLACKLIST_THRESHOLD),
+                "-BlacklistTimeout",
+                str(BLACKLIST_TIMEOUT),
+            ]
+        )
         return cmd
 
     # ---------- lifecycle ----------
@@ -282,24 +297,37 @@ class ServerEngine:
         session = detect_session()
         if not session.supported:
             self.last_error = session.message
+            audit.record(self.config.dir, "server_start_failed", session.message)
             raise EngineError(session.message)
 
         try:
             self.config.ensure_master_password()
         except AuthError as exc:
             self.last_error = str(exc)
+            audit.record(self.config.dir, "server_start_failed", str(exc))
             raise EngineError(str(exc)) from exc
-        self.prepare_tls()
+        try:
+            self.prepare_tls()
+        except EngineError as exc:
+            self.last_error = str(exc)
+            audit.record(self.config.dir, "server_start_failed", str(exc))
+            raise
 
         configured_port = int(self.config.get("port", 5900))
-        if not port_available(configured_port):
+        listen_mode = str(self.config.get("listen_mode", "lan") or "lan")
+        bind_host = "127.0.0.1" if listen_mode == "localhost" else "0.0.0.0"
+        if not port_available(configured_port, host=bind_host):
             try:
-                new_port = find_free_port(configured_port, min(configured_port + 99, 65535))
+                new_port = find_free_port(
+                    configured_port, min(configured_port + 99, 65535), host=bind_host
+                )
             except RuntimeError as exc:
                 self.last_error = str(exc)
+                audit.record(self.config.dir, "server_start_failed", str(exc))
                 raise EngineError(str(exc)) from exc
             self.log(f"Port {configured_port} is in use; switching to {new_port}.")
             self.config.set("port", new_port)
+            audit.record(self.config.dir, "port_changed", f"{configured_port} -> {new_port} (in use)")
 
         cmd = self.build_command(session)
         backend_name = Path(cmd[0]).name
@@ -332,9 +360,16 @@ class ServerEngine:
             self._proc = None
             self.last_error = f"{backend_name} exited during startup.\n{tail}"
             self.log("ERROR: " + self.last_error.replace("\n", " | "))
+            audit.record(self.config.dir, "server_start_failed", f"{backend_name} exited during startup")
             raise EngineError(self.last_error)
         self.last_error = None
         self.log(f"Server started on port {self.config.get('port')} ({self.config.get('auth_mode')} auth).")
+        audit.record(
+            self.config.dir,
+            "server_started",
+            f"backend={session.session_type} port={self.config.get('port')} "
+            f"auth={self.config.get('auth_mode')} listen={listen_mode}",
+        )
         return int(self.config.get("port", 5900))
 
     def stop(self) -> None:
@@ -366,6 +401,11 @@ class ServerEngine:
         self._proc = None
         self._started_at = None
         self.log("Server stopped.")
+        audit.record(
+            self.config.dir,
+            "server_stopped",
+            f"port={self.config.get('port')}",
+        )
 
     def reload_if_running(self) -> None:
         if self.is_running():
@@ -399,6 +439,7 @@ class ServerEngine:
             "pid": self.pid(),
             "port": int(self.config.get("port", 5900)),
             "auth_mode": self.config.get("auth_mode", "master"),
+            "listen_mode": self.config.get("listen_mode", "lan"),
             "x0vncserver": find_binary("x0vncserver"),
             "w0vncserver": find_binary("w0vncserver"),
             "vncpasswd": find_binary("vncpasswd"),

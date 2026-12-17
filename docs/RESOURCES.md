@@ -8,6 +8,7 @@
 | TigerVNC `w0vncserver` (built from TigerVNC 1.16.2 source) | Wayland screen capture/input via xdg-desktop-portal RemoteDesktop/ScreenCast or wlroots protocols, plus RFB/VeNCrypt | Same TigerVNC GPL license; builder compiles it in Debian bookworm for the target arch and applies `packaging/patches/w0vncserver-no-keyboard.py` (null-keyboard guard on headless seats). |
 | TigerVNC `vncpasswd` | Creates TigerVNC password file from stdin (`vncpasswd -f`) | Same TigerVNC project/license. |
 | OpenSSL (`openssl`) | Generate local self-signed TLS key/certificate | Apache-style OpenSSL license; bundled binary/libs in AppImage or detected on host. |
+| Optional host firewall tools (`ufw`, `firewall-cmd`, `nft`, `iptables`) | Read-only status detection/guidance; never invoked with sudo or modified | Host system tools; not bundled. |
 | Python 3 | App runtime | PSF License. |
 | PyGObject + GTK 3 | Linux desktop UI | LGPL / GPL-compatible terms; check distribution notices. |
 | PyInstaller | Bundle Python/GTK app into onedir executable | GPL with bootloader exception. |

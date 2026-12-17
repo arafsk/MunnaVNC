@@ -1,16 +1,16 @@
-# Testing Report — FreeVNC Server v0.2.0 Prototype
+# Testing Report — FreeVNC Server v0.3.0 Prototype
 
 Environment: macOS arm64 host + Docker (OrbStack) Linux arm64 and x86_64 Debian bookworm containers.
 
 ## Automated test results
 
 ### 1. Core unit tests (`tests/test_core.py`)
-- 29 tests, all **PASS** (macOS and Linux).
-- Covers password validation/generation, `vncpasswd -f` wrapper, PAM service detection, config persistence/permissions (0600), autostart toggle, feature registry (Wayland active), network helpers, session detection (X11/Wayland supported/backend missing/none/`FREEVNC_FORCE_X11` override), `x0vncserver` vs `w0vncserver` command construction for TLSVnc and TLSPlain/PAM, Wayland missing-binary error, bundled wrapper flags, log handling.
+- 45 tests, all **PASS** (macOS and Linux).
+- Covers password validation/generation, `vncpasswd -f` wrapper, PAM service detection, config persistence/permissions (0600, `listen_mode` default), autostart toggle, feature registry, network helpers/`find_free_port(host=...)`, session detection (X11/Wayland supported/backend missing/none/`FREEVNC_FORCE_X11` override), `x0vncserver` vs `w0vncserver` command construction for TLSVnc and TLSPlain/PAM, localhost `-interface 127.0.0.1` and blacklist flags, firewall detection (ufw/firewalld/none/localhost), audit log 0600/permissions, CLI parsing/overrides, headless start/SIGTERM/parent-exit handling.
 
 ### 2. GTK UI smoke tests (`tests/test_ui_smoke.py`)
-- 5 tests, all **PASS** under Xvfb in Linux container.
-- Visits all 9 pages, verifies stack switches, Start/Stop button calls engine, Coming Soon dialog opens/closes, authentication toggle switches config (`master` ↔ `system`), master password save regenerates VNC password file.
+- 6 tests, all **PASS** under Xvfb in Linux container.
+- Visits all 9 pages, verifies stack switches, Start/Stop button calls engine, Coming Soon dialog opens/closes, authentication toggle switches config (`master` ↔ `system`), master password save regenerates VNC password file, and Access scope switch persists `lan` ↔ `localhost` with audit event.
 
 ### 3. Real TigerVNC master-password integration (`tests/integration_engine.py`)
 - **PASS** under Xvfb :99.
@@ -48,9 +48,9 @@ Environment: macOS arm64 host + Docker (OrbStack) Linux arm64 and x86_64 Debian 
 - Container also had `xdg-desktop-portal` + `xdg-desktop-portal-wlr` on the session bus, so `w0vncserver` verified its portal-introspection fallback path and selected native wlroots capture (`PortalProxy: Interface 'org.freedesktop.portal.RemoteDesktop' not found`).
 
 ### 6. AppImage build & clean-system end-to-end test
-- Artifact: `dist/FreeVNC-Server-aarch64.AppImage` (~49 MB, SHA-256 recorded in `.sha256`).
+- Artifact: `dist/FreeVNC-Server-aarch64.AppImage` (~49 MB, SHA-256 `fe278ac90e190905acb178f6bb00095d02d7283fa2912bc7aff42138d95afd7d`).
 - Tested in a fresh `debian:bookworm` container with no Python/GTK/TigerVNC installed (only Xvfb + X11 utilities + ImageMagick + xdotool + TigerVNC viewer as the client).
-- `--version` → `FreeVNC Server 0.2.0`.
+- `--version` → `FreeVNC Server 0.3.0`.
 - Launched UI under Xvfb, clicked **Start Server** via xdotool:
   - listening on `0.0.0.0:5900` and `[::]:5900`;
   - local TLS cert generated (bundled `openssl` + bundled `openssl.cnf`);
@@ -95,13 +95,22 @@ Environment: macOS arm64 host + Docker (OrbStack) Linux arm64 and x86_64 Debian 
 - `docs/screenshots/coming_soon.png`
 
 ### 10. x86_64 AppImage build and verification
-- Built `dist/FreeVNC-Server-x86_64.AppImage` (~51 MB) using an amd64 Debian bookworm builder container (`PLATFORM=linux/amd64 REBUILD=1 ./packaging/build_appimage.sh`). SHA-256: `905252b5bef4e59813291d13b9e9ab303997f392a4266ee075f286ee88a16813`.
-- Full Linux test suite ran inside x86_64 builder container: 29 core unit tests pass, 5 UI smoke tests pass, real TigerVNC master-password TLSVnc connection pass, Linux `$USER` PAM TLSPlain connection + wrong-password rejection pass, and real Wayland `w0vncserver` headless-Sway TLSVnc connection pass.
+- Built `dist/FreeVNC-Server-x86_64.AppImage` (~51 MB) using an amd64 Debian bookworm builder container (`PLATFORM=linux/amd64 ./packaging/build_appimage.sh`). SHA-256: `146c2c93c112d4800d714025b6baf72e2593a7d73d6263adbddc382cbfce1960`.
+- Full Linux test suite ran inside x86_64 builder container: 45 core unit tests pass, 6 UI smoke tests pass, headless CLI loopback/audit/SIGTERM smoke pass, real TigerVNC master-password TLSVnc connection pass, Linux `$USER` PAM TLSPlain connection + wrong-password rejection pass, and real Wayland `w0vncserver` headless-Sway TLSVnc connection pass.
 - Clean x86_64 `debian:bookworm` container end-to-end tests:
-  - `--version` → `FreeVNC Server 0.2.0`
+  - `--version` → `FreeVNC Server 0.3.0`
   - UI **Start Server** click → bundled OpenSSL generated TLS cert, bundled `X0tigervnc` listened on `0.0.0.0:5900`; real `vncviewer` connected with `VeNCrypt` → `TLSVnc` → `Using pixel format depth 24 (32bpp)`.
   - Wayland: UI under Xvfb with `XDG_SESSION_TYPE=wayland` + headless Sway + D-Bus session; **Start Server** launched bundled `w0vncserver` on port 5900; real `vncviewer` connected with `VeNCrypt` → `TLSVnc` → `Using pixel format depth 24 (32bpp)`.
-- aarch64 AppImage SHA-256: `5c2f62f5ae8599dc50a596a890e9535e0e9405c3364d8e4115501b7880afd834`.
+  - Headless: `--headless --port 5915 --listen localhost` printed loopback summary, wrote 0600 audit log, stopped on AppImage parent SIGTERM via reparenting detection, and released the port.
+- aarch64 AppImage SHA-256: `fe278ac90e190905acb178f6bb00095d02d7283fa2912bc7aff42138d95afd7d`.
+
+### 11. v0.3 hardening verification
+- **Unit tests:** 45 pass on macOS and Linux (firewall detection mocked for ufw active/permission-denied, firewalld running, no tools, localhost no-rule; audit append/0600/tail/clear; CLI overrides + headless failure/signal/reparenting tests).
+- **Linux suite:** 45 core + 6 UI smoke tests pass; headless CLI smoke (`python3 -m app --headless --port 5914 --listen localhost`) binds `127.0.0.1:5914` only, writes 0600 `audit.log` with `cli_port_override`/`cli_listen_override`/`server_started`/`server_stopped` (no secrets), and cleanly shuts down on SIGTERM.
+- **Config flags verified in real TigerVNC logs:** X11 and Wayland engines received `-BlacklistThreshold 5 -BlacklistTimeout 30`; localhost mode added `-interface 127.0.0.1` and listened only on loopback.
+- **AppImage headless:** `--headless --port 5915 --listen localhost` worked via AppImage (`--appimage-extract-and-run`); audit log 0600, loopback-only listener; killing the AppImage parent PID triggers reparenting detection, stops the engine, writes `server_stopped`, and releases the port (AppImage runtime does not forward SIGTERM to its child).
+- **Firewall diagnostics:** unit-tested with mocked host tools; real container had no ufw/firewalld and correctly showed the generic no-firewall guidance.
+- **Note:** live ufw/firewalld command execution was not tested in the container (commands are copy-only and never run by the app).
 
 ## Bugs found and fixed during testing
 
@@ -119,6 +128,7 @@ Environment: macOS arm64 host + Docker (OrbStack) Linux arm64 and x86_64 Debian 
 ## Not yet verified in this prototype
 
 - Live GNOME/KDE Wayland portal consent flow (container has no GNOME/KDE session; w0vncserver uses upstream xdg-desktop-portal RemoteDesktop/ScreenCast code, and the wlroots path is verified under headless Sway). Manual verification on a GNOME/KDE Wayland desktop is recommended.
+- Live ufw/firewalld command execution (detection is unit-tested with mocks; the app only displays/copies commands and never runs sudo).
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).
 - PAM service availability across non-Debian distros (app detects `tigervnc`/`vnc`/`login`/`system-auth`).

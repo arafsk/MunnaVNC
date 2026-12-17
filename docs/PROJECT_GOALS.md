@@ -34,6 +34,13 @@ Give Linux users a free, account-free remote desktop server that feels instant a
 - Multi-user account/team management and cloud licensing.
 - Windows/Android/macOS client app.
 
+## Hardening principles (v0.3)
+
+- Conservative defaults with explicit LAN vs localhost-only exposure control.
+- No privileged firewall changes; show clear, copyable commands instead.
+- Visible security trail via a 0600 audit log; no secrets recorded.
+- Rate-limit failed logins and support headless/service operation with clean signal shutdown.
+
 ## Definition of success for the prototype
 
 - User can launch the app on a Linux X11 or Wayland desktop and connect from TigerVNC Viewer over LAN with the configured master password.

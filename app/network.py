@@ -73,12 +73,17 @@ def port_available(port: int, host: str = "0.0.0.0") -> bool:
         sock.close()
 
 
-def find_free_port(start: int = 5900, end: int = 5999, exclude: set[int] | None = None) -> int:
+def find_free_port(
+    start: int = 5900,
+    end: int = 5999,
+    exclude: set[int] | None = None,
+    host: str = "0.0.0.0",
+) -> int:
     excluded = exclude or set()
     for port in range(max(1, int(start)), min(65535, int(end)) + 1):
         if port in excluded:
             continue
-        if port_available(port):
+        if port_available(port, host=host):
             return port
     raise RuntimeError(f"No free TCP port found between {start} and {end}.")
 

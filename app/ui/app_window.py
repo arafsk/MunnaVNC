@@ -12,7 +12,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from .. import APP_NAME, __version__  # noqa: E402
+from .. import APP_NAME, __version__, audit  # noqa: E402
 from ..auth import (  # noqa: E402
     AuthError,
     MAX_VNC_PASSWORD_LEN,
@@ -22,6 +22,7 @@ from ..auth import (  # noqa: E402
 )
 from ..config import ConfigStore, autostart_enabled, set_autostart  # noqa: E402
 from ..engine import EngineError, ServerEngine, detect_session  # noqa: E402
+from ..firewall import detect_firewall  # noqa: E402
 from ..features import FEATURES, features_by_category, get_feature  # noqa: E402
 from ..network import connection_string, list_local_ipv4, list_monitors  # noqa: E402
 from ..paths import clean_subprocess_env, resource_path  # noqa: E402
@@ -78,6 +79,8 @@ class MainWindow(Gtk.Window):
         self._auth_password_visible = False
         self._addr_sig: tuple | None = None
         self._toast_timer: int | None = None
+        self._firewall_command: str | None = None
+        self.listen_switch: Gtk.Switch | None = None
 
         self._load_css()
         self._build_ui()
@@ -556,6 +559,7 @@ class MainWindow(Gtk.Window):
             make_label(
                 "• TigerVNC Viewer 1.12+ supports VeNCrypt TLSVnc and TLSPlain out of the box.\n"
                 "• macOS Screen Sharing uses classic VncAuth (not TLSVnc/TLSPlain), so it is not the primary target for this prototype.\n"
+                "• Failed logins are rate-limited by TigerVNC: 5 failures from a host trigger a 30-second blacklist.\n"
                 "• Changing authentication mode restarts the server automatically if it is running.",
                 "body",
                 wrap=True,
@@ -597,6 +601,43 @@ class MainWindow(Gtk.Window):
         )
         direct.pack_start(btn_row, False, False, 0)
         page.pack_start(direct, False, False, 0)
+
+        scope_card = make_card(
+            "Access scope",
+            "Control whether other devices on your LAN can reach this server.",
+        )
+        scope_row = make_row(12)
+        self.listen_switch = Gtk.Switch()
+        self.listen_switch.set_valign(Gtk.Align.CENTER)
+        self.listen_switch.connect("notify::active", self._on_listen_scope_toggled)
+        scope_row.pack_start(self.listen_switch, False, False, 0)
+        self._dynamic["listen_state_label"] = make_label("On — LAN (all interfaces)", "body")
+        scope_row.pack_start(self._dynamic["listen_state_label"], False, False, 0)
+        scope_card.pack_start(scope_row, False, False, 0)
+        self._dynamic["listen_help_label"] = make_label("LAN access is enabled.", "muted", wrap=True)
+        scope_card.pack_start(self._dynamic["listen_help_label"], False, False, 0)
+        page.pack_start(scope_card, False, False, 0)
+
+        firewall_card = make_card(
+            "Firewall",
+            "Detects ufw/firewalld and gives a copyable allow-port command. FreeVNC never runs sudo.",
+        )
+        self._dynamic["firewall_label"] = make_label(
+            "Not checked yet. Click Check Firewall.", "body", wrap=True, selectable=True
+        )
+        firewall_card.pack_start(self._dynamic["firewall_label"], False, False, 0)
+        firewall_row = make_row(8)
+        firewall_row.pack_start(
+            make_button("Check Firewall", "secondary", self.refresh_firewall), False, False, 0
+        )
+        firewall_row.pack_start(
+            make_button("Copy Firewall Command", "ghost", self.copy_firewall_command),
+            False,
+            False,
+            0,
+        )
+        firewall_card.pack_start(firewall_row, False, False, 0)
+        page.pack_start(firewall_card, False, False, 0)
 
         page.pack_start(
             make_label("REMOTE ACCESS (PLANNED)", "section-title"), False, False, 0
@@ -742,6 +783,29 @@ class MainWindow(Gtk.Window):
         row.pack_start(make_button("Copy Log", "ghost", self.copy_log), False, False, 0)
         card.pack_start(row, False, False, 0)
         page.pack_start(card, True, True, 0)
+
+        audit_card = make_card(
+            "Audit log",
+            "Security-relevant events (server start/stop, auth and settings changes). Passwords are never recorded.",
+        )
+        self._dynamic["audit_path_label"] = make_label("", "muted", wrap=True, selectable=True)
+        audit_card.pack_start(self._dynamic["audit_path_label"], False, False, 0)
+        audit_scroll = Gtk.ScrolledWindow()
+        audit_scroll.set_min_content_height(150)
+        audit_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.audit_view = Gtk.TextView()
+        self.audit_view.set_editable(False)
+        self.audit_view.set_cursor_visible(False)
+        self.audit_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.audit_view.override_font(Pango.FontDescription("monospace 9"))
+        audit_scroll.add(self.audit_view)
+        audit_card.pack_start(audit_scroll, True, True, 0)
+        audit_row = make_row(8)
+        audit_row.pack_start(make_button("Refresh Audit", "secondary", self.refresh_audit), False, False, 0)
+        audit_row.pack_start(make_button("Clear Audit", "ghost", self.clear_audit), False, False, 0)
+        audit_row.pack_start(make_button("Copy Audit", "ghost", self.copy_audit), False, False, 0)
+        audit_card.pack_start(audit_row, False, False, 0)
+        page.pack_start(audit_card, False, False, 0)
         return page
 
     def _build_settings_page(self) -> Gtk.Box:
@@ -867,6 +931,9 @@ class MainWindow(Gtk.Window):
             self.refresh_monitors()
         elif key == "logs":
             self.refresh_logs()
+            self.refresh_audit()
+        elif key == "network":
+            self.refresh_firewall()
         self.refresh()
 
     def _tick(self) -> bool:
@@ -874,6 +941,7 @@ class MainWindow(Gtk.Window):
             self.refresh()
             if self._current_page == "logs":
                 self.refresh_logs()
+                self.refresh_audit()
         except Exception:
             pass
         return True
@@ -895,7 +963,8 @@ class MainWindow(Gtk.Window):
         session = detect_session()
         running = self.engine.is_running()
         port = int(self.config.get("port", 5900))
-        ips = list_local_ipv4()
+        listen_mode = str(self.config.get("listen_mode", "lan") or "lan")
+        ips = self._advertised_ips()
         primary = ips[0] if ips else "127.0.0.1"
         conn = connection_string(primary, port)
         auth_mode = self.config.get("auth_mode", "master")
@@ -947,17 +1016,19 @@ class MainWindow(Gtk.Window):
             self._dynamic["dash_auth_label"].set_text(f"Linux ${current_username()} password via PAM ({pam})")
         else:
             self._dynamic["dash_auth_label"].set_text("Master password (TLSVnc)")
-        self._dynamic["dash_net_label"].set_text(f"Direct / LAN • {conn}")
+        scope_label = "Localhost only" if listen_mode == "localhost" else "Direct / LAN"
+        self._dynamic["dash_net_label"].set_text(f"{scope_label} • {conn}")
 
         # connection page
         self._dynamic["conn_primary_label"].set_text(conn)
         self._dynamic["conn_summary_label"].set_text(
             f"TigerVNC Viewer → {conn}  •  auth: "
             + ("Linux user password (TLSPlain)" if auth_mode == "system" else "Master password (TLSVnc)")
+            + f"  •  listen: {listen_mode}"
         )
         if int(self.port_spin.get_value()) != port:
             self.port_spin.set_value(port)
-        sig = (tuple(ips), port)
+        sig = (tuple(ips), port, listen_mode)
         if sig != self._addr_sig:
             self._addr_sig = sig
             self._rebuild_address_list(ips, port)
@@ -966,8 +1037,20 @@ class MainWindow(Gtk.Window):
         self._updating = True
         try:
             self.auth_switch.set_active(auth_mode == "system")
+            if self.listen_switch is not None:
+                self.listen_switch.set_active(listen_mode != "localhost")
         finally:
             self._updating = False
+        if listen_mode == "localhost":
+            self._dynamic["listen_state_label"].set_text("Off — localhost only (127.0.0.1)")
+            self._dynamic["listen_help_label"].set_text(
+                "Only clients on this machine can connect. LAN clients are refused."
+            )
+        else:
+            self._dynamic["listen_state_label"].set_text("On — LAN (all interfaces)")
+            self._dynamic["listen_help_label"].set_text(
+                "Other devices on your LAN can connect to the address shown above."
+            )
         pam = detect_pam_service()
         self.auth_switch.set_sensitive(pam is not None)
         if auth_mode == "system":
@@ -1012,6 +1095,7 @@ class MainWindow(Gtk.Window):
 
         # logs/settings/about
         self._dynamic["log_path_label"].set_text(str(self.engine.log_file))
+        self._dynamic["audit_path_label"].set_text(str(self.config.audit_file))
         self._dynamic["settings_path_label"].set_text(str(self.config.dir))
         diag = self.engine.diagnostics()
         self._dynamic["diag_label"].set_text(
@@ -1021,6 +1105,7 @@ class MainWindow(Gtk.Window):
             f"openssl:     {diag['openssl'] or 'not found'}\n"
             f"PAM service: {diag['pam_service'] or 'not found'}\n"
             f"auth mode:   {diag['auth_mode']}\n"
+            f"listen mode: {diag.get('listen_mode', listen_mode)}\n"
             f"log file:    {self.engine.log_file}"
         )
 
@@ -1056,6 +1141,27 @@ class MainWindow(Gtk.Window):
                 box.pack_start(row, False, False, 0)
         box.show_all()
 
+    def _advertised_ips(self) -> list[str]:
+        if str(self.config.get("listen_mode", "lan") or "lan") == "localhost":
+            return ["127.0.0.1"]
+        return list_local_ipv4()
+
+    def refresh_firewall(self) -> None:
+        port = int(self.config.get("port", 5900))
+        listen_mode = str(self.config.get("listen_mode", "lan") or "lan")
+        info = detect_firewall(port, listen_mode)
+        self._firewall_command = info.command
+        text = info.summary
+        if info.command:
+            text += f"\nCommand: {info.command}"
+        self._dynamic["firewall_label"].set_text(text)
+
+    def copy_firewall_command(self) -> None:
+        if self._firewall_command:
+            self.copy_text(self._firewall_command, "firewall command")
+        else:
+            self.show_toast("No firewall command suggested for this setup")
+
     def refresh_monitors(self) -> None:
         session = detect_session()
         if session.session_type == "wayland":
@@ -1079,6 +1185,22 @@ class MainWindow(Gtk.Window):
         end = buf.get_end_iter()
         self.log_view.scroll_to_iter(end, 0.0, False, 0.0, 0.0)
 
+    def refresh_audit(self) -> None:
+        text = audit.tail(self.config.dir, 250)
+        buf = self.audit_view.get_buffer()
+        buf.set_text(text or "No audit events yet.")
+        end = buf.get_end_iter()
+        self.audit_view.scroll_to_iter(end, 0.0, False, 0.0, 0.0)
+
+    def clear_audit(self) -> None:
+        audit.clear(self.config.dir)
+        audit.record(self.config.dir, "audit_log_cleared")
+        self.refresh_audit()
+        self.show_toast("Audit log cleared")
+
+    def copy_audit(self) -> None:
+        self.copy_text(audit.tail(self.config.dir, 500) or "No audit events yet.", "audit log")
+
     def _on_engine_log(self, line: str) -> bool:
         if self._current_page == "logs":
             self.refresh_logs()
@@ -1087,6 +1209,7 @@ class MainWindow(Gtk.Window):
     def refresh_servers_and_logs(self) -> None:
         self.refresh()
         self.refresh_logs()
+        self.refresh_audit()
 
     # ---------- button handlers ----------
     def start_server(self) -> bool:
@@ -1121,8 +1244,7 @@ class MainWindow(Gtk.Window):
         self.show_toast(f"Copied {label}")
 
     def copy_primary_address(self) -> None:
-        session = detect_session()
-        ips = list_local_ipv4()
+        ips = self._advertised_ips()
         ip = ips[0] if ips else "127.0.0.1"
         port = int(self.config.get("port", 5900))
         self.copy_text(connection_string(ip, port), "connection address")
@@ -1148,6 +1270,7 @@ class MainWindow(Gtk.Window):
         try:
             validate_master_password(password)
             self.config.set_master_password(password)
+            audit.record(self.config.dir, "master_password_changed")
             if self.engine.is_running():
                 self.engine.reload_if_running()
             self.master_entry.set_text("")
@@ -1189,6 +1312,7 @@ class MainWindow(Gtk.Window):
             return
         try:
             self.config.set_master_password(password)
+            audit.record(self.config.dir, "master_password_changed")
             if self.engine.is_running():
                 self.engine.reload_if_running()
             self.refresh()
@@ -1212,6 +1336,7 @@ class MainWindow(Gtk.Window):
             )
             return
         self.config.set("auth_mode", "system" if enable else "master")
+        audit.record(self.config.dir, "auth_mode_changed", "system" if enable else "master")
         try:
             if self.engine.is_running():
                 self.engine.reload_if_running()
@@ -1221,16 +1346,39 @@ class MainWindow(Gtk.Window):
             show_error_dialog(self, "Authentication change failed", str(exc))
             self.refresh()
 
+    def _on_listen_scope_toggled(self, switch: Gtk.Switch, _pspec) -> None:
+        if self._updating:
+            return
+        mode = "lan" if switch.get_active() else "localhost"
+        old_mode = str(self.config.get("listen_mode", "lan") or "lan")
+        if old_mode == mode:
+            return
+        self.config.set("listen_mode", mode)
+        audit.record(self.config.dir, "listen_mode_changed", f"{old_mode} -> {mode}")
+        try:
+            if self.engine.is_running():
+                self.engine.reload_if_running()
+            self._addr_sig = None
+            self.refresh()
+            self.refresh_firewall()
+            self.show_toast("LAN access enabled" if mode == "lan" else "Localhost-only mode enabled")
+        except EngineError as exc:
+            show_error_dialog(self, "Access scope change failed", str(exc))
+            self.refresh()
+
     def apply_port(self) -> None:
         port = int(self.port_spin.get_value())
-        if self.config.get("port") == port:
+        old_port = self.config.get("port")
+        if old_port == port:
             self.show_toast("Port unchanged")
             return
         self.config.set("port", port)
+        audit.record(self.config.dir, "port_changed", f"{old_port} -> {port}")
         try:
             if self.engine.is_running():
                 self.engine.reload_if_running()
             self.refresh()
+            self.refresh_firewall()
             self.show_toast(f"Port set to {port}")
         except EngineError as exc:
             show_error_dialog(self, "Port change failed", str(exc))
@@ -1281,8 +1429,11 @@ class MainWindow(Gtk.Window):
             if self.engine.is_running():
                 self.engine.stop()
             self.config.reset()
+            audit.record(self.config.dir, "settings_reset")
             self._addr_sig = None
             self.refresh()
+            self.refresh_firewall()
+            self.refresh_audit()
             self.show_toast("Settings reset")
         except (AuthError, OSError) as exc:
             show_error_dialog(self, "Reset failed", str(exc))

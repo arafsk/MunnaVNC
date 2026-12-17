@@ -36,7 +36,9 @@
 | Module | Responsibility |
 |---|---|
 | `app/paths.py` | Config dir resolution, bundled binary lookup (`FREEVNC_BIN_DIR`, PyInstaller `_MEIPASS`, PATH). |
-| `app/config.py` | JSON config with defaults; master password generation/update; autostart desktop file. |
+| `app/config.py` | JSON config with defaults (including `listen_mode`); master password generation/update; autostart desktop file. |
+| `app/audit.py` | 0600 timestamped audit log of server/auth/settings events (no secrets). |
+| `app/firewall.py` | Best-effort ufw/firewalld detection and copyable allow-port commands. |
 | `app/auth.py` | Password validation, `vncpasswd -f` wrapper, PAM service detection, username lookup. |
 | `app/network.py` | Local IPv4 address discovery, free port selection, `/proc/net/tcp` client count, `xrandr` monitor listing. |
 | `app/engine.py` | Session detection, backend selection (`x0vncserver`/`w0vncserver`), TLS setup, command building, start/stop/reload, logs, errors. |
@@ -75,8 +77,11 @@
      -PAMService <detected: tigervnc|vnc|login|system-auth> \
      -PlainUsers <current user> -PasswordFile passwd.vnc -fg -verbose
    ```
-6. Spawn with new session (`start_new_session=True`), stdout/stderr appended to `server.log`; wait briefly and surface errors if process exits.
+   In localhost mode both engines add `-interface 127.0.0.1`; both always receive
+   `-BlacklistThreshold 5 -BlacklistTimeout 30`.
+6. Spawn with new session (`start_new_session=True`), stdout/stderr appended to `server.log`; wait briefly and surface errors if process exits. Start/stop/errors are appended to `audit.log` (0600).
 7. UI polls status/client count/log every second. Stop sends SIGTERM to process group, then SIGKILL after timeout.
+8. `--headless` runs the same engine without GTK, prints the listening summary (no password), and stops cleanly on SIGINT/SIGTERM; `--port`/`--listen` persist overrides and audit them.
 
 ## Authentication design
 
@@ -96,4 +101,4 @@
 
 - AppImage contains PyInstaller onedir (Python + GTK runtime) plus bundled `x0vncserver`, `w0vncserver` (TigerVNC 1.16.2), `vncpasswd`, `openssl` and needed libraries in `usr/bin`/`usr/lib/freevnc`.
 - `AppRun` sets `LD_LIBRARY_PATH` and `FREEVNC_BIN_DIR`, then launches the bundled executable.
-- Config lives in `~/.config/freevnc-server/` (overridable by `FREEVNC_CONFIG_DIR`).
+- Config lives in `~/.config/freevnc-server/` (overridable by `FREEVNC_CONFIG_DIR`): `config.json` (0600), `passwd.vnc`, `audit.log` (0600), `server.log`, `tls/`.

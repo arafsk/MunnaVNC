@@ -1,6 +1,13 @@
 # Roadmap — FreeVNC Server
 
-## v0.2 Wayland release (current)
+## v0.3 Practical hardening (current)
+- LAN vs localhost-only listen control (`-interface 127.0.0.1`), address/copy UI updates
+- Firewall diagnostics (ufw/firewalld detection + copyable allow-port commands; no sudo/polkit auto-open)
+- TigerVNC brute-force blacklist limits (5 failures / 30s per host) on X11 + Wayland engines
+- 0600 audit log of server/auth/settings changes, shown on Logs page
+- Headless/service CLI: `--headless`, `--port`, `--listen`
+
+## v0.2 Wayland release
 - Wayland backend via TigerVNC 1.16.2 `w0vncserver` (bundled in AppImage)
 - GNOME/KDE xdg-desktop-portal RemoteDesktop/ScreenCast support with local consent prompt
 - Native wlroots support (Sway/Hyprland/Wayfire) via screencopy + virtual input
@@ -15,23 +22,20 @@
 - All feature buttons/pages present with Coming Soon dialogs
 - Tests + AppImage packaging
 
-## v0.2 X11 hardening
-- Better firewall detection/help, optional polkit helper for opening firewall port
-- Stronger auth: replace 8-char master password with VeNCrypt Plain custom auth proxy / long password support
-- Config storage via OS keyring (libsecret) where available
-- Rate limiting/audit log, connection history
-- Better multi-monitor capture geometry (working backend)
-- CLI flags for headless/service operation
+## v0.4 Auth hardening
+- Config storage via OS keyring (libsecret) where available, removing plaintext master password from config
+- Stronger auth: longer password support via a VeNCrypt Plain/custom auth flow (beyond TigerVNC VNC auth's 8-char limit)
+- Optional TLS certificate fingerprint display/pinning flow
 
-## v0.3 Remote access (no client software)
+## v0.5 Remote access (no client software)
 - Self-hosted relay VPS support: server maintains outbound tunnel, exposes public TCP endpoint
 - Stable subdomain/port allocation, automatic reconnect, TLS end-to-end
 - App UI shows public address/status; prebuilt VNC clients connect normally
 - Performance tuning and direct-vs-relay preference
 
-## v0.4 Viewer features / protocol extensions
+## v0.6 Viewer features / protocol extensions
 - File transfer, chat, annotation, remote printing, audio, screen recording
-- Multi-monitor selection, clipboard sync, session features
+- Multi-monitor selection (X11 geometry + Wayland portal display selection), clipboard sync, session features
 - Code Connect-style one-time guest codes (requires relay service)
 
 ## v1.0 Cross-platform clients

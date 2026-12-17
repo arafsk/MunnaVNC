@@ -346,6 +346,11 @@ textview {
     border-radius: 8px;
 }
 
+textview text {
+    background-color: #0b1118;
+    color: #c9d7ea;
+}
+
 switch {
     background-color: #263345;
     border-radius: 99px;
