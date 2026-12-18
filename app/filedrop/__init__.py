@@ -1,0 +1,1 @@
+"""File-drop package (draft-based upload endpoint)."""

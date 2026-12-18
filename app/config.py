@@ -20,6 +20,7 @@ from .auth import (
     write_master_hash,
     write_vnc_password,
 )
+from .filedrop import cert as filedrop_cert
 from .paths import autostart_file, config_dir
 from .tunnel import (
     DEFAULT_CONTROL_PORT,
@@ -41,6 +42,7 @@ DEFAULTS: dict[str, Any] = {
     "first_run": True,
 }
 
+FILEDROP_DEFAULT_PORT = 5902
 
 _UNSET = object()
 
@@ -222,6 +224,53 @@ class ConfigStore:
         self.data.pop("tunnel", None)
         self.data.pop("tunnel_secrets", None)
         self.save()
+
+    def filedrop_config(self) -> dict[str, Any]:
+        """Return the file-drop configuration, with defaults when never configured."""
+        raw = self.data.get("filedrop") or {}
+        secrets = self.data.get("filedrop_secrets") or {}
+        return {
+            "enabled": bool(raw.get("enabled", False)),
+            "port": int(raw.get("port", FILEDROP_DEFAULT_PORT)),
+            "target_dir": str(raw.get("target_dir") or (Path.home() / "Downloads")),
+            "policy": str(raw.get("policy", "auto")),
+            "token": str(secrets.get("token", "")),
+            "cert_path": str(self.tls_dir / "filedrop-cert.pem"),
+            "key_path": str(self.tls_dir / "filedrop-key.pem"),
+        }
+
+    def save_filedrop(self, cfg: dict[str, Any]) -> None:
+        """Persist file-drop config; the bearer token lives in the 0600 config."""
+        self.data["filedrop"] = {
+            "enabled": bool(cfg.get("enabled", False)),
+            "port": int(cfg.get("port", FILEDROP_DEFAULT_PORT)),
+            "target_dir": str(cfg.get("target_dir") or (Path.home() / "Downloads")),
+            "policy": str(cfg.get("policy", "auto")),
+        }
+        self.data["filedrop_secrets"] = {"token": str(cfg.get("token", ""))}
+        self.save()
+
+    def clear_filedrop(self) -> None:
+        """Remove file-drop config and secrets (certificate files are kept)."""
+        self.data.pop("filedrop", None)
+        self.data.pop("filedrop_secrets", None)
+        self.save()
+
+    def filedrop_cert_sans(self) -> list[str]:
+        """SANs for the endpoint cert: localhost plus the tunnel host when set."""
+        sans = ["localhost", "127.0.0.1"]
+        host = str((self.data.get("tunnel") or {}).get("server_host", "") or "").strip()
+        if host:
+            sans.append(host)
+        return sans
+
+    def ensure_filedrop_cert(self) -> tuple[str, str]:
+        """Ensure the endpoint certificate exists and matches the current SANs."""
+        cfg = self.filedrop_config()
+        filedrop_cert.ensure_endpoint_cert(
+            cfg["cert_path"], cfg["key_path"], self.filedrop_cert_sans()
+        )
+        return cfg["cert_path"], cfg["key_path"]
 
     def mark_seen(self) -> None:
         if self.data.get("first_run"):
