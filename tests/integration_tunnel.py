@@ -37,7 +37,8 @@ def free_port(preferred: int) -> int:
     return port
 
 
-def run_viewer(port: int, password_file: Path, expect_connected: bool) -> str:
+def run_viewer(port: int, password_file: Path, mode: str) -> str:
+    """mode: "connected" | "auth_failed" | "unreachable"."""
     cmd = [
         "vncviewer",
         "-passwd",
@@ -56,10 +57,20 @@ def run_viewer(port: int, password_file: Path, expect_connected: bool) -> str:
         proc.kill()
         out, _ = proc.communicate()
     print(out)
-    if expect_connected and "Connected to host" not in out:
-        raise AssertionError(f"Expected connection to 127.0.0.1:{port} through the tunnel")
-    if not expect_connected and "Connected to host" in out:
-        raise AssertionError(f"Unexpected successful connection to 127.0.0.1:{port}")
+    lowered = out.lower()
+    connected = "connected to host" in lowered
+    auth_failed = "authentication failure" in lowered
+    if mode == "connected":
+        if not connected or auth_failed:
+            raise AssertionError(f"Expected successful connection to 127.0.0.1:{port}")
+    elif mode == "auth_failed":
+        if not (connected and auth_failed):
+            raise AssertionError(f"Expected auth failure for 127.0.0.1:{port}")
+    elif mode == "unreachable":
+        if connected:
+            raise AssertionError(f"Expected unreachable 127.0.0.1:{port}")
+    else:
+        raise ValueError(f"unknown mode: {mode}")
     return out
 
 
@@ -115,11 +126,12 @@ def main() -> int:
     )
     tunnel_proc = tunnel_mod.TunnelProcess(tmp / "cfg")
     try:
-        wait_until_port(public_port)
         tunnel_proc.start(cfg, client_path)
+        # rathole may open the service port once the client is attached.
+        wait_until_port(public_port, timeout=20)
         print("PASS rathole client started through tunnel", flush=True)
 
-        out = run_viewer(public_port, store.password_file, expect_connected=True)
+        out = run_viewer(public_port, store.password_file, mode="connected")
         assert "VeNCrypt" in out and "TLSVnc" in out, "TLSVnc handshake expected through tunnel"
         print("PASS prebuilt vncviewer connects through tunnel (TLSVnc)", flush=True)
 
@@ -131,7 +143,7 @@ def main() -> int:
             check=True,
             stdout=wrong.open("wb"),
         )
-        run_viewer(public_port, wrong, expect_connected=False)
+        run_viewer(public_port, wrong, mode="auth_failed")
         print("PASS wrong master password rejected through tunnel", flush=True)
 
         # Reconnect: kill the rathole server half, wait, restart it, verify
@@ -139,7 +151,7 @@ def main() -> int:
         server_proc.terminate()
         server_proc.wait(timeout=5)
         time.sleep(3)
-        run_viewer(public_port, store.password_file, expect_connected=False)
+        run_viewer(public_port, store.password_file, mode="unreachable")
         print("PASS tunnel fails while rathole server is down", flush=True)
         server_proc = subprocess.Popen(
             [rathole, "--server", str(server_path)],
@@ -147,7 +159,7 @@ def main() -> int:
             stderr=subprocess.STDOUT,
         )
         wait_until_port(public_port, timeout=15)
-        out = run_viewer(public_port, store.password_file, expect_connected=True)
+        out = run_viewer(public_port, store.password_file, mode="connected")
         assert "TLSVnc" in out
         print("PASS tunnel client auto-reconnected after server restart", flush=True)
     finally:
