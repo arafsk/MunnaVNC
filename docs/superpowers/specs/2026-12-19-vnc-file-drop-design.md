@@ -90,7 +90,13 @@ Why 2: it matches what the user asked for, gives real drag-drop into the desktop
 - Exact patch site(s) in TigerVNC 1.16.2 for the announcement and whether one patch covers both engines.
 - tus server implementation details (offset semantics, 460 on mismatch, resumability) in Python stdlib.
 - Default size caps, inbox folder, and ask/auto policy wording.
-- Whether the tunnel gets the second service in v0.6 or a later slice (affects `server.toml` export and client config).
+- (Confirmed 2026-12-19) The tunnel gets a second service when file drop is enabled; the v0.5 single-service default is unchanged.
+
+## Confirmed decisions (2026-12-19)
+
+- Viewer/acceptance: the automated Python draft client is the acceptance test; the UI states stock viewers connect but do not drop; a real fork-viewer check is recorded if one is obtainable.
+- Tunnel: the v0.5 tunnel design is amended to allow a second rathole service for the file endpoint when file drop is enabled; it stays single-service by default and existing configs are untouched until enabled; `server.toml` export includes it conditionally.
+- Certificate: a separate endpoint certificate with SANs (`localhost`, `127.0.0.1`, and the configured server host when tunneled); the VNC certificate and its fingerprint flow are untouched.
 
 ## Appendix A — draft 1 details this design implements (from the published draft text)
 
