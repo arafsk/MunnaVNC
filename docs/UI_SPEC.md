@@ -28,7 +28,8 @@
   - Active: Direct LAN server, TLS encryption, Master password + keyring, Long password TLSPlain, certificate fingerprint, System `$USER` password via PAM (when service available), Logs, Auto-start.
   - Active: X11 and Wayland backends (TigerVNC `x0vncserver` / `w0vncserver`).
   - Active: Clipboard sync on X11 (text RFB clipboard with any client; Wayland unavailable with the bundled 1.16.2 w0vncserver).
-  - Coming soon: Automatic tunnel, Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Mobile/Windows client.
+  - Active: Remote access tunnel (self-hosted relay via bundled rathole v0.5.0; public endpoint + status in the UI, VPS `server.toml`/unit export).
+  - Coming soon: Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Mobile/Windows client.
 
 ### Connection
 - LAN addresses list with copy button per address; primary address highlighted.

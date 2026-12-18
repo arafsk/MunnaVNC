@@ -28,11 +28,13 @@
 - Longer master passwords (9–128 chars): TigerVNC patch validates TLSPlain username `master` against a 0600 SHA-512 crypt hash (`master.passwd`) on both bundled engines; 1–8 chars keeps TLSVnc
 - TLS certificate SHA-256 fingerprint shown and copyable on the Connection page
 
-## v0.5 Remote access (no client software)
-- Self-hosted relay VPS support: server maintains outbound tunnel, exposes public TCP endpoint
-- Stable subdomain/port allocation, automatic reconnect, TLS end-to-end
-- App UI shows public address/status; prebuilt VNC clients connect normally
-- Performance tuning and direct-vs-relay preference
+## v0.5 Remote access (shipped)
+
+- Self-hosted relay VPS support: the app runs a bundled rathole v0.5.0 client with the user's Noise keypair and token, shows the public endpoint/status in the UI, and prebuilt VNC clients connect to `host:public_port` (verified end-to-end with real rathole halves + vncviewer in the clean Linux suite).
+- Automatic reconnect: the rathole client retries with backoff; verified by restarting the server half and reconnecting with a prebuilt viewer.
+- TLS end-to-end: the tunnel carries raw TCP; VNC TLS (TLSVnc/TLSPlain) stays with TigerVNC, so the master password and certificate handshake are unchanged.
+- App UI shows public address/status; the VPS setup is exported as copy-pasteable `server.toml` + systemd unit (token excluded from the unit).
+- Remaining from the original v0.5 idea: stable subdomain/port allocation, performance tuning and direct-vs-relay preference (still future work).
 
 ## v0.6 Viewer features / protocol extensions
 - File transfer, chat, annotation, remote printing, audio, screen recording

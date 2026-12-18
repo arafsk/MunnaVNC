@@ -92,7 +92,22 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 9. **TigerVNC 1.16.0 `w0vncserver` segfaulted on headless seats with no keyboard** → upgraded to 1.16.2 and added `packaging/patches/w0vncserver-no-keyboard.py`.
 10. **Sway refuses to run as root** → Linux/clean Wayland tests run headless Sway as non-root `tester`.
 11. **v0.4 compiler portability:** Python 3.13+ lacks `crypt`; SHA-512 hash generation uses `openssl passwd -6 -stdin`, and the TigerVNC validator patch uses `crypt_r` from `libcrypt` (`libcrypt-dev` added to builder). Patch verified against fresh TigerVNC v1.16.2 and compiles in both arches.
-12. **Clean Wayland test harness:** GTK chooses the Wayland backend when `WAYLAND_DISPLAY` is set, so the Xvfb click harness uses `GDK_BACKEND=x11` while the app still detects the Wayland session for `w0vncserver`; the root-owned AppImage extract dir from the X11 run is cleared before running as `tester`.
+12. **v0.5 tunnel integration harness:** rathole opens the service port only after the client attaches, and vncviewer prints "Connected to host" on TCP connect before auth — the integration test starts the client before waiting for the public port and asserts on three output modes (connected / auth_failed / unreachable).
+13. **Clean Wayland test harness:** GTK chooses the Wayland backend when `WAYLAND_DISPLAY` is set, so the Xvfb click harness uses `GDK_BACKEND=x11` while the app still detects the Wayland session for `w0vncserver`; the root-owned AppImage extract dir from the X11 run is cleared before running as `tester`.
+
+### 11. Remote access tunnel (v0.5)
+
+- Command: `REBUILD=1 ./scripts/test_linux.sh` in the Docker tester image (rathole v0.5.0 installed in the image; compiled TigerVNC 1.16.2 engines, viewer 1.12.0, Xvfb `:99`).
+- Result: 54 core tests OK; 18 UI smoke tests OK, including the 10 `TestTunnelUi` cases (start/stop/status, error shows last error, export dialog contains server private key + systemd unit, unit has no token, auto_start false does not start, dashboard "Open Remote access" navigation); headless CLI smoke OK; host `python3 -m unittest tests.test_core tests.test_tunnel` → 73 tests OK (skipped=1).
+- `tests/integration_tunnel.py` (real rathole server+client + x0vncserver + vncviewer over TLSVnc through the tunnel) passed all checks:
+  - PASS x0vncserver listening on 5912
+  - PASS rathole client started through tunnel
+  - PASS prebuilt vncviewer connects through tunnel (TLSVnc)
+  - PASS wrong master password rejected through tunnel
+  - PASS tunnel fails while rathole server is down
+  - PASS tunnel client auto-reconnected after server restart
+  - PASS tunnel stays up with engine down and recovers after restart
+  - PASS tunnel/VM processes stopped and ports released
 
 ## Not yet verified in this prototype
 
@@ -104,5 +119,5 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).
 - PAM service availability across non-Debian distros (app detects `tigervnc`/`vnc`/`login`/`system-auth`).
-- Internet relay/tunnel/mesh, file transfer, chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
+- Mesh network, file transfer, chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
 - macOS Screen Sharing compatibility (targets TigerVNC Viewer first).
