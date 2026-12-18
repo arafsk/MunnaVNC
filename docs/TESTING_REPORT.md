@@ -59,6 +59,17 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - `docs/screenshots/dashboard.png`, `dashboard_running.png`, `connection.png` (shows certificate SHA-256 fingerprint + Copy Fingerprint), `authentication.png` (1–128 char copy + keyring/fallback note).
 - Existing screenshots retained: `network.png`, `display.png`, `sessions.png`, `logs.png`, `settings.png`, `about.png`, `coming_soon.png`.
 
+### 10. X11 clipboard round-trip (clipboard pass)
+
+- Command: `REBUILD=1 ./scripts/test_linux.sh` in the Docker tester image (compiled TigerVNC 1.16.2 engines, viewer 1.12.0, Xvfb `:99` plus a second Xvfb for the viewer, `openbox`, `xclip`).
+- Result: 54 core tests OK; 9 UI smoke tests OK, including `test_clipboard_card_and_copy_test` and `test_clipboard_card_wayland_unavailable`; the new `tests/integration_clipboard.py` passed both directions:
+  - `PASS local clipboard -> remote desktop`
+  - `PASS remote desktop -> local clipboard`
+  - `PASS server stop releases port`
+- The test uses a second X display for the viewer so local and remote clipboards are different X servers, and starts `openbox` so the viewer window has focus (clipboard sync needs that focus headless). It round-trips multi-line Unicode text and cleans up the viewer/engine/Xvfb/port.
+- All existing integrations still pass: TLSVnc, long-password TLSPlain, PAM system auth plus wrong-password rejection, Wayland `w0vncserver`, and the headless CLI.
+- Test fixture note: without a window manager/focus on the viewer X display, the viewer does not reliably forward clipboard changes; `openbox` is required by the test.
+
 ## Historical verification (v0.1–v0.3)
 
 - v0.3.0 tested 45 core + 6 UI smoke tests, headless CLI, firewall diagnostics (mocked), localhost/blacklist flags in real TigerVNC logs, AppImage clean containers for both arches, PAM end-to-end, and headless AppImage reparenting behavior.
@@ -84,6 +95,8 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
 - Live GNOME/KDE Wayland portal consent flow (container has no GNOME/KDE session; wlroots path verified under headless Sway). Manual verification on a GNOME/KDE Wayland desktop is recommended.
+- Clipboard sync on Wayland (bundled `w0vncserver` 1.16.2 has no clipboard support; X11 round-trip verified with TigerVNC Viewer).
+- Clipboard with non-TigerVNC clients (RFB clipboard support is standard, but only TigerVNC Viewer was exercised end-to-end; Remmina/RealVNC/etc. should be spot-checked manually).
 - Live ufw/firewalld command execution (detection is unit-tested with mocks; the app only displays/copies commands and never runs sudo).
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).

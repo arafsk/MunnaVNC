@@ -12,10 +12,15 @@ A lightweight, free-to-use Linux X11 and Wayland VNC server with a clean desktop
 - **Headless/service CLI**: `python3 -m app --headless [--port 5900] [--listen lan|localhost]` runs the engine without GTK and stops cleanly on SIGINT/SIGTERM.
 - **Zero-config startup**: detects the display/session, picks a free port, generates TLS certificate, and shows the connection address.
 - **Master-password authentication**: 1–8 characters use TigerVNC TLSVnc (VeNCrypt, no username); 9–128 characters use TLSPlain with username `master` and a SHA-512 hash (bundled patched engines). The password is stored in the OS keyring (Secret Service) when available, otherwise in 0600 `config.json`; the Connection page shows the TLS certificate SHA-256 fingerprint.
+- **Clipboard sync (X11)**: text clipboard between the local desktop and any RFB client (TigerVNC Viewer, Remmina, RealVNC), handled by TigerVNC; no extra setup. Text only, about 256 KiB per update. Wayland needs a newer w0vncserver (the bundled 1.16.2 has no clipboard support).
 - **Linux `$USER` password authentication**: toggle on to offer TigerVNC TLSPlain backed by PAM. TigerVNC Viewer prompts for the Linux username and password.
 - **Direct/LAN connection** with address copy.
 - **Logs + audit log**, **auto-start** toggle, **connection details**, and **feature roadmap** UI.
 - **Professional UI structure** with sidebar navigation, cards, status indicators, dialogs, and consistent "Coming Soon" handling.
+
+## Clipboard
+
+On X11, TigerVNC's `x0vncserver` syncs the X clipboard with connected VNC clients automatically. Copy text in the MunnaVNC UI or the local desktop and paste it into your VNC client; copy text in the session and paste it back. Works with any RFB client that has clipboard sync enabled. Clipboard is text-only (no images/files) and the engine caps updates at about 256 KiB. The Session Features page shows live status and a **Copy test text** button. Wayland is not available with the bundled TigerVNC 1.16.2 `w0vncserver`; it requires an engine build with `w0vncserver` clipboard support.
 
 ## Coming soon (visible in UI, buttons wired to Coming Soon dialog)
 
@@ -23,7 +28,7 @@ A lightweight, free-to-use Linux X11 and Wayland VNC server with a clean desktop
 - Code Connect one-time codes
 - File transfer
 - Multi-monitor selection / geometry
-- Chat, annotation, audio, printing, screen recording, clipboard sync
+- Chat, annotation, audio, printing, screen recording
 - Users & permissions, On-Demand Assist, custom client apps
 
 ## Screenshots

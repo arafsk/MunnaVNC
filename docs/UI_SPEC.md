@@ -27,6 +27,7 @@
 - Capability list with status badges:
   - Active: Direct LAN server, TLS encryption, Master password + keyring, Long password TLSPlain, certificate fingerprint, System `$USER` password via PAM (when service available), Logs, Auto-start.
   - Active: X11 and Wayland backends (TigerVNC `x0vncserver` / `w0vncserver`).
+  - Active: Clipboard sync on X11 (text RFB clipboard with any client; Wayland unavailable with the bundled 1.16.2 w0vncserver).
   - Coming soon: Automatic tunnel, Mesh network, Code Connect, File transfer, Multi-monitor selection, Audio, Chat, Annotation, Screen recording, Printing, Mobile/Windows client.
 
 ### Connection
@@ -68,10 +69,10 @@
   - Annotation (Coming Soon)
   - Screen recording (Coming Soon)
   - Remote printing (Coming Soon)
-  - Clipboard sync (Coming Soon)
+  - Clipboard sync (Active on X11 — live status card + Copy test text; Wayland unavailable with the bundled 1.16.2 w0vncserver)
   - On-Demand Assist (Coming Soon)
-- Each card has description and a button that opens the Coming Soon dialog.
-- Clipboard basic behavior is handled by the VNC engine when client requests it; sync UI controls remain Coming Soon.
+- Each card has description and a button that opens the Coming Soon dialog, except the active Clipboard sync card, which shows status and a local test action.
+- Clipboard sync is text-only (no images/files), caps updates at about 256 KiB, and requires the client to have clipboard sync enabled. The bundled `w0vncserver` 1.16.2 has no clipboard support, so the card shows `Unavailable (Wayland)` and no test button on Wayland.
 
 ### Logs
 - Server log card: monospace text view with recent log lines; Refresh, Clear Log, Copy Log; path shown.

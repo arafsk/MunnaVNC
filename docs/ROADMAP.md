@@ -23,6 +23,7 @@
 - Tests + AppImage packaging
 
 ## v0.4 Auth hardening (current)
+- Clipboard sync on X11 (text RFB clipboard with any RFB client); Wayland remains blocked on the bundled w0vncserver 1.16.2 (no clipboard support).
 - Config storage via OS keyring (bundled `secret-tool` / Secret Service) where available, removing plaintext master password from config; 0600 config fallback
 - Longer master passwords (9–128 chars): TigerVNC patch validates TLSPlain username `master` against a 0600 SHA-512 crypt hash (`master.passwd`) on both bundled engines; 1–8 chars keeps TLSVnc
 - TLS certificate SHA-256 fingerprint shown and copyable on the Connection page
@@ -35,7 +36,7 @@
 
 ## v0.6 Viewer features / protocol extensions
 - File transfer, chat, annotation, remote printing, audio, screen recording
-- Multi-monitor selection (X11 geometry + Wayland portal display selection), clipboard sync, session features
+- Multi-monitor selection (X11 geometry + Wayland portal display selection), session features
 - Code Connect-style one-time guest codes (requires relay service)
 
 ## v1.0 Cross-platform clients
