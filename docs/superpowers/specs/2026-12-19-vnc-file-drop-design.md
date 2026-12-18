@@ -91,3 +91,14 @@ Why 2: it matches what the user asked for, gives real drag-drop into the desktop
 - tus server implementation details (offset semantics, 460 on mismatch, resumability) in Python stdlib.
 - Default size caps, inbox folder, and ask/auto policy wording.
 - Whether the tunnel gets the second service in v0.6 or a later slice (affects `server.toml` export and client config).
+
+## Appendix A — draft 1 details this design implements (from the published draft text)
+
+Announcement rectangle (encoding `0x46445031`, rect x=y=w=h=0): U8 version=1, U8 flags, U16 reserved=0, U16 service-length + ASCII service name `file-drop`, U16 url-length + UTF-8 endpoint URL (empty URL withdraws), U16 token-length + opaque token (≤1024 bytes). Flags: bit0 SameHost (replace host with the client's RFB host), bit1 Tunnel (server carries endpoint connections through RFB — not used in v0.6). Clients declare support by including the encoding in `SetEncodings`; servers send one rectangle per service and clients ignore unknown services/versions.
+
+Endpoint (HTTPS, all requests `Authorization: Bearer <token>`, JSON/UTF-8, paths relative to an endpoint URL ending in `/`):
+- `POST /offers` with `{x, y, files:[{name,size,sha256,type}], links:[{url}]}`; answer within 10s with per-entry `accept` (`upload: {url, token, fallbacks?}`), `reject` (`reason`), or `known`; link entries accept with optional `message` or reject with `reason`. `upload.token` may be empty when the URL carries its own authorization.
+- Uploads: tus 1.0.0 core, no creation extension; `HEAD` gives the offset, `PATCH` sends bytes; the receiver checks SHA-256 when the last byte arrives and answers 460/discards on mismatch; fallbacks point to the same upload (same offset) and are relayed only if the receiver generated them.
+- `GET /events` as Server-Sent Events; v0.6 emits no `open` events (the stream stays open per the draft's reconnect behavior); `401` means the token is no longer valid.
+
+SameHost replaces the host in the announced URL with the host the client used for the RFB connection; with the tunnel this is what makes `https://localhost:<fileport>/desktop/` reachable at the public host.
