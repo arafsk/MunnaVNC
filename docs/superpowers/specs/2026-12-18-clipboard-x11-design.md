@@ -1,7 +1,7 @@
 # Clipboard sync on X11 — design
 
 **Date:** 2026-12-18
-**Status:** proposed (awaiting approval)
+**Status:** approved (2026-12-18)
 **Scope:** X11 only for this pass
 
 ## Intent
