@@ -21,6 +21,12 @@ from .auth import (
     write_vnc_password,
 )
 from .paths import autostart_file, config_dir
+from .tunnel import (
+    DEFAULT_CONTROL_PORT,
+    DEFAULT_PUBLIC_PORT,
+    DEFAULT_TRANSPORT,
+    TunnelConfig,
+)
 
 DEFAULTS: dict[str, Any] = {
     "port": 5900,
@@ -175,6 +181,46 @@ class ConfigStore:
         self._keyring_password = _UNSET
         self._store_master_secret(password)
         self.data["master_auth_scheme"] = scheme
+        self.save()
+
+    def tunnel_config(self) -> TunnelConfig:
+        """Return the tunnel configuration, with defaults when never configured."""
+        raw = self.data.get("tunnel") or {}
+        secrets = self.data.get("tunnel_secrets") or {}
+        return TunnelConfig(
+            enabled=bool(raw.get("enabled", False)),
+            server_host=str(raw.get("server_host", "")),
+            server_port=int(raw.get("server_port", DEFAULT_CONTROL_PORT)),
+            public_port=int(raw.get("public_port", DEFAULT_PUBLIC_PORT)),
+            transport=str(raw.get("transport", DEFAULT_TRANSPORT)),
+            token=str(secrets.get("token", "")),
+            server_private_key=secrets.get("server_private_key") or None,
+            server_public_key=secrets.get("server_public_key") or None,
+            vnc_port=int(self.data.get("port", 5900)),
+            auto_start=bool(raw.get("auto_start", True)),
+        )
+
+    def save_tunnel_config(self, cfg: TunnelConfig) -> None:
+        """Persist tunnel config; secrets live in the 0600 config (or would be keyring)."""
+        self.data["tunnel"] = {
+            "enabled": cfg.enabled,
+            "server_host": cfg.server_host,
+            "server_port": cfg.server_port,
+            "public_port": cfg.public_port,
+            "transport": cfg.transport,
+            "auto_start": cfg.auto_start,
+        }
+        self.data["tunnel_secrets"] = {
+            "token": cfg.token,
+            "server_private_key": cfg.server_private_key,
+            "server_public_key": cfg.server_public_key,
+        }
+        self.save()
+
+    def clear_tunnel(self) -> None:
+        """Remove tunnel config and secrets."""
+        self.data.pop("tunnel", None)
+        self.data.pop("tunnel_secrets", None)
         self.save()
 
     def mark_seen(self) -> None:

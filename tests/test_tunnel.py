@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import tunnel  # noqa: E402
+from app import config, tunnel  # noqa: E402
 
 
 def _b64(n: int = 32) -> str:
@@ -210,6 +210,86 @@ class TunnelProcessTests(unittest.TestCase):
         with mock.patch.object(tunnel, "rathole_binary", return_value=None):
             with self.assertRaises(RuntimeError):
                 self.proc.start(self._tcp_cfg(), self._client_config())
+
+
+class TunnelConfigPersistenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self._old_env = {}
+        for key, val in {
+            "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+        }.items():
+            self._old_env[key] = os.environ.get(key)
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self.config = config.ConfigStore()
+
+    def tearDown(self) -> None:
+        for key, val in self._old_env.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self._tmp.cleanup()
+
+    def _cfg(self) -> tunnel.TunnelConfig:
+        return tunnel.TunnelConfig(
+            enabled=True,
+            server_host="relay.example.com",
+            server_port=2333,
+            public_port=5901,
+            transport="noise",
+            token="tok-secret-123",
+            server_private_key="priv-key-b64",
+            server_public_key="pub-key-b64",
+            vnc_port=5900,
+            auto_start=False,
+        )
+
+    def test_defaults_when_absent(self) -> None:
+        cfg = self.config.tunnel_config()
+        self.assertFalse(cfg.enabled)
+        self.assertEqual(cfg.transport, "noise")
+        self.assertEqual(cfg.server_port, 2333)
+        self.assertEqual(cfg.public_port, 5901)
+        self.assertEqual(cfg.vnc_port, 5900)
+        self.assertEqual(cfg.token, "")
+
+    def test_roundtrip_through_configstore(self) -> None:
+        cfg = self._cfg()
+        self.config.save_tunnel_config(cfg)
+        reloaded = config.ConfigStore().tunnel_config()
+        self.assertTrue(reloaded.enabled)
+        self.assertEqual(reloaded.server_host, "relay.example.com")
+        self.assertEqual(reloaded.server_port, 2333)
+        self.assertEqual(reloaded.public_port, 5901)
+        self.assertEqual(reloaded.token, "tok-secret-123")
+        self.assertEqual(reloaded.server_private_key, "priv-key-b64")
+        self.assertEqual(reloaded.server_public_key, "pub-key-b64")
+        self.assertEqual(reloaded.vnc_port, 5900)
+        self.assertFalse(reloaded.auto_start)
+
+    def test_vnc_port_tracks_server_port(self) -> None:
+        self.config.set("port", 5910)
+        self.config.save_tunnel_config(self._cfg())
+        self.assertEqual(self.config.tunnel_config().vnc_port, 5910)
+
+    def test_save_is_0600(self) -> None:
+        self.config.save_tunnel_config(self._cfg())
+        mode = self.config.path.stat().st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
+    def test_reset_clears_tunnel(self) -> None:
+        self.config.save_tunnel_config(self._cfg())
+        self.config.reset()
+        cfg = self.config.tunnel_config()
+        self.assertFalse(cfg.enabled)
+        self.assertEqual(cfg.token, "")
+        self.assertIsNone(cfg.server_private_key)
 
 
 if __name__ == "__main__":
