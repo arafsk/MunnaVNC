@@ -30,6 +30,12 @@ only in newer `w0vncserver` builds (post-1.16.2, no later release tag), using
 the Wayland data-control/portal clipboard. Enabling it would be an engine
 upgrade and AppImage rebuild, not a UI change.
 
+Verified 2026-12-18: `grep -ri clipboard` over the `unix/w0vncserver` tree of
+the bundled source (git tag `v1.16.2`, commit b555312) finds zero matches —
+no clipboard code ships in 1.16.2. Upstream issue #1994 ("w0vncserver: No
+clipboard support") is resolved by PR #2049, which adds
+`wayland/WaylandDesktop` clipboard handling after the 1.16.2 tag.
+
 ## Goals
 
 - Show a real Clipboard card on Session Features: Active on X11, with the
