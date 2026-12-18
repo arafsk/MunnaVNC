@@ -14,6 +14,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from .. import APP_NAME, __version__, audit  # noqa: E402
+from .. import tunnel as tunnel_mod  # noqa: E402
 from ..auth import (  # noqa: E402
     AuthError,
     MAX_MASTER_PASSWORD_LEN,
@@ -127,6 +128,8 @@ class MainWindow(Gtk.Window):
         super().__init__(title=f"{APP_NAME} — Remote Access Server")
         self.config = config
         self.engine = engine
+        self.tunnel_proc = tunnel_mod.TunnelProcess(config.dir)
+        self._tunnel_cfg = config.tunnel_config()
         self.set_default_size(1180, 800)
         self.set_size_request(980, 680)
         self.set_border_width(0)
@@ -365,14 +368,15 @@ class MainWindow(Gtk.Window):
         )
         actions.pack_start(
             make_button(
-                "Tunnel & Mesh",
-                "coming",
-                lambda: self.open_coming_soon("auto_tunnel"),
+                "Open Remote access",
+                "secondary",
+                lambda: self.show_page("connection"),
             ),
             False,
             False,
-            0,
+            0
         )
+        self._dynamic["dash_open_remote_btn"] = actions.get_children()[-1]
         hero.pack_start(actions, False, False, 0)
         page.pack_start(hero, False, False, 0)
 
@@ -408,7 +412,7 @@ class MainWindow(Gtk.Window):
 
         net_card = make_card(
             "Network",
-            "Direct LAN is active. Automatic tunnel / mesh is planned.",
+            "Direct LAN is active. Remote access via your own VPS relay is available (see Connection).",
             expand=True,
         )
         self._dynamic["dash_net_label"] = make_label("Direct / LAN", "body", wrap=True)
@@ -558,7 +562,298 @@ class MainWindow(Gtk.Window):
             0,
         )
         page.pack_start(firewall, False, False, 0)
+
+        page.pack_start(self._build_tunnel_card(), False, False, 0)
         return page
+
+    def _build_tunnel_card(self) -> Gtk.Box:
+        """Remote-access (relay tunnel) card on the Connection page."""
+        card = make_card(
+            "Remote access (relay tunnel)",
+            "The app connects outbound to rathole on your VPS, which exposes a public port. "
+            "Any standard VNC client can connect to that public address — no client setup.",
+        )
+        row = make_row(12)
+        self.tunnel_toggle = Gtk.Switch()
+        self.tunnel_toggle.set_valign(Gtk.Align.CENTER)
+        self.tunnel_toggle.connect("notify::active", self._on_tunnel_toggled)
+        row.pack_start(self.tunnel_toggle, False, False, 0)
+        self._dynamic["tun_toggle"] = self.tunnel_toggle
+        self._dynamic["tun_status_badge"] = make_badge("Disabled", "muted")
+        row.pack_start(self._dynamic["tun_status_badge"], False, False, 0)
+        self._dynamic["tun_endpoint_label"] = make_label("—", "mono", selectable=True)
+        row.pack_start(self._dynamic["tun_endpoint_label"], True, True, 0)
+        card.pack_start(row, False, False, 0)
+
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        grid_row = make_row(10)
+        grid_row.pack_start(make_label("VPS host:", "body"), False, False, 0)
+        self.tun_host_entry = Gtk.Entry()
+        self.tun_host_entry.set_placeholder_text("relay.example.com or VPS IP")
+        self.tun_host_entry.set_width_chars(30)
+        grid_row.pack_start(self.tun_host_entry, True, True, 0)
+        form.pack_start(grid_row, False, False, 0)
+
+        grid_row = make_row(10)
+        grid_row.pack_start(make_label("Control port:", "body"), False, False, 0)
+        self.tun_ctrl_spin = Gtk.SpinButton.new_with_range(1024, 65535, 1)
+        self.tun_ctrl_spin.set_width_chars(7)
+        grid_row.pack_start(self.tun_ctrl_spin, False, False, 0)
+        grid_row.pack_start(make_label("Public port:", "body"), False, False, 0)
+        self.tun_pub_spin = Gtk.SpinButton.new_with_range(1024, 65535, 1)
+        self.tun_pub_spin.set_width_chars(7)
+        grid_row.pack_start(self.tun_pub_spin, False, False, 0)
+        form.pack_start(grid_row, False, False, 0)
+
+        grid_row = make_row(10)
+        grid_row.pack_start(make_label("Transport:", "body"), False, False, 0)
+        self.tun_transport_combo = Gtk.ComboBoxText.new()
+        self.tun_transport_combo.append("noise", "Noise (encrypted, recommended)")
+        self.tun_transport_combo.append("tcp", "TCP (token only; VNC TLS still end-to-end)")
+        self.tun_transport_combo.set_active_id("noise")
+        grid_row.pack_start(self.tun_transport_combo, False, False, 0)
+        form.pack_start(grid_row, False, False, 0)
+        card.pack_start(form, False, False, 0)
+
+        buttons = make_row(8)
+        self.tun_apply_btn = make_button("Save settings", "primary", self.apply_tunnel_settings)
+        buttons.pack_start(self.tun_apply_btn, False, False, 0)
+        self.tun_start_btn = make_button("Start Tunnel", "success", self.start_tunnel)
+        buttons.pack_start(self.tun_start_btn, False, False, 0)
+        self.tun_stop_btn = make_button("Stop Tunnel", "ghost", self.stop_tunnel)
+        buttons.pack_start(self.tun_stop_btn, False, False, 0)
+        self.tun_export_btn = make_button("Export VPS setup", "secondary", self.export_vps_setup)
+        buttons.pack_start(self.tun_export_btn, False, False, 0)
+        self.tun_log_btn = make_button("Show tunnel log", "ghost", self.show_tunnel_log)
+        buttons.pack_start(self.tun_log_btn, False, False, 0)
+        card.pack_start(buttons, False, False, 0)
+
+        self._dynamic["tun_status_label"] = make_label("", "body", wrap=True)
+        card.pack_start(self._dynamic["tun_status_label"], False, False, 0)
+        card.pack_start(
+            make_label(
+                "The exported server.toml contains the tunnel's server private key — "
+                "copy it to the VPS over SSH only, never over plain channels. "
+                "The tunnel carries raw TCP; VNC TLS (TLSVnc/TLSPlain) stays end-to-end.",
+                "muted",
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        return card
+
+    def _on_tunnel_toggled(self, switch: Gtk.Switch, _pspec) -> None:
+        if self._updating:
+            return
+        cfg = self.config.tunnel_config()
+        if switch.get_active() and not cfg.server_host:
+            self._updating = True
+            switch.set_active(False)
+            self._updating = False
+            show_error_dialog(
+                self,
+                "VPS host required",
+                "Enter your VPS host (or IP) before enabling the tunnel.",
+            )
+            return
+        cfg.enabled = switch.get_active()
+        if not cfg.enabled:
+            self.tunnel_proc.stop()
+        self.config.save_tunnel_config(cfg)
+        audit.record(self.config.dir, "tunnel_enabled_changed", "on" if cfg.enabled else "off")
+        self.refresh()
+        self.show_toast("Remote access enabled" if cfg.enabled else "Remote access disabled")
+
+    def _collect_tunnel_cfg(self) -> tunnel_mod.TunnelConfig:
+        cfg = self.config.tunnel_config()
+        cfg.enabled = self._dynamic["tun_toggle"].get_active()
+        cfg.server_host = self._dynamic["tun_host_entry"].get_text().strip()
+        cfg.server_port = int(self._dynamic["tun_ctrl_spin"].get_value())
+        cfg.public_port = int(self._dynamic["tun_pub_spin"].get_value())
+        cfg.transport = (
+            "noise"
+            if self._dynamic["tun_transport_combo"].get_active_id() == "noise"
+            else "tcp"
+        )
+        return cfg
+
+    def apply_tunnel_settings(self) -> None:
+        cfg = self._collect_tunnel_cfg()
+        if cfg.enabled and not cfg.server_host:
+            show_error_dialog(
+                self,
+                "Invalid tunnel settings",
+                "Enter the VPS host (or IP).",
+            )
+            return
+        try:
+            cfg.ensure_keys()
+        except RuntimeError as exc:
+            show_error_dialog(self, "Tunnel setup failed", str(exc))
+            return
+        try:
+            self.config.save_tunnel_config(cfg)
+        except OSError as exc:
+            show_error_dialog(self, "Could not save tunnel settings", str(exc))
+            return
+        audit.record(
+            self.config.dir,
+            "tunnel_config_saved",
+            f"enabled={cfg.enabled} transport={cfg.transport} public_port={cfg.public_port}",
+        )
+        self._tunnel_cfg = cfg
+        self.refresh()
+        self.show_toast("Tunnel settings saved")
+
+    def start_tunnel(self, silent: bool = False) -> bool:
+        cfg = self.config.tunnel_config()
+        missing = []
+        if cfg.transport == "noise" and not (cfg.token and cfg.server_public_key and cfg.server_private_key):
+            missing.append("noise keys/token")
+        elif not cfg.token:
+            missing.append("token")
+        if missing:
+            message = "Save your VPS settings first (missing: " + ", ".join(missing) + ")"
+            if not silent:
+                show_error_dialog(self, "Tunnel not configured", message)
+            self.refresh()
+            return False
+        if not cfg.server_host:
+            message = "Enter the VPS host (or IP) and save settings."
+            if not silent:
+                show_error_dialog(self, "Tunnel not configured", message)
+            self.refresh()
+            return False
+        try:
+            client_path, _ = tunnel_mod.write_tunnel_configs(cfg, self.config.dir / "tunnel")
+            self.tunnel_proc.start(cfg, client_path)
+        except (RuntimeError, OSError) as exc:
+            self.tunnel_proc.last_error = str(exc)
+            if not silent:
+                show_error_dialog(self, "Cannot start tunnel", str(exc))
+            self.refresh()
+            return False
+        audit.record(self.config.dir, "tunnel_started", f"public_port={cfg.public_port}")
+        self.refresh()
+        if not silent:
+            self.show_toast("Tunnel started")
+        return True
+
+    def stop_tunnel(self) -> bool:
+        self.tunnel_proc.stop()
+        audit.record(self.config.dir, "tunnel_stopped")
+        self.refresh()
+        self.show_toast("Tunnel stopped")
+        return False
+
+    def _readonly_text_view(self, text: str) -> Gtk.ScrolledWindow:
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        view = Gtk.TextView()
+        view.set_editable(False)
+        view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        view.override_font(Pango.FontDescription("monospace 9"))
+        view.get_buffer().set_text(text)
+        scroll.add(view)
+        return scroll
+
+    def _build_vps_export_dialog(self) -> Gtk.Dialog:
+        cfg = self.config.tunnel_config()
+        try:
+            tunnel_mod.write_tunnel_configs(cfg, self.config.dir / "tunnel")
+        except OSError:
+            pass
+        dialog = Gtk.Dialog(title="Export VPS setup", transient_for=self, modal=True)
+        dialog.set_default_size(700, 600)
+        content = dialog.get_content_area()
+        content.get_style_context().add_class("dialog-body")
+        content.set_spacing(10)
+        content.set_border_width(18)
+        content.pack_start(
+            make_label(
+                "Copy these files to your VPS and start the rathole server there. "
+                "server.toml contains the tunnel's server private key — paste it over SSH only.",
+                "dialog-text",
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        server_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        server_box.pack_start(make_label("server.toml (runs on the VPS)", "dialog-title"), False, False, 0)
+        server_box.pack_start(
+            self._readonly_text_view(tunnel_mod.build_server_config(cfg)), True, True, 0
+        )
+        server_row = make_row(8)
+        server_row.pack_start(
+            make_button(
+                "Copy server.toml",
+                "secondary",
+                lambda: self.copy_text(tunnel_mod.build_server_config(cfg), "server.toml"),
+            ),
+            False,
+            False,
+            0,
+        )
+        server_box.pack_start(server_row, False, False, 0)
+        content.pack_start(server_box, True, True, 0)
+
+        unit_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        unit_box.pack_start(make_label("rathole.service (systemd unit)", "dialog-title"), False, False, 0)
+        unit_box.pack_start(
+            self._readonly_text_view(tunnel_mod.build_systemd_unit(cfg)), True, True, 0
+        )
+        unit_row = make_row(8)
+        unit_row.pack_start(
+            make_button(
+                "Copy unit",
+                "secondary",
+                lambda: self.copy_text(tunnel_mod.build_systemd_unit(cfg), "systemd unit"),
+            ),
+            False,
+            False,
+            0,
+        )
+        unit_box.pack_start(unit_row, False, False, 0)
+        content.pack_start(unit_box, True, True, 0)
+
+        content.pack_start(
+            make_label(
+                "On the VPS: install rathole, save server.toml to /etc/freevnc-server/server.toml, "
+                "then: sudo cp rathole.service /etc/systemd/system/ && sudo systemctl daemon-reload "
+                "&& sudo systemctl enable --now rathole",
+                "muted",
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        return dialog
+
+    def export_vps_setup(self) -> None:
+        dialog = self._build_vps_export_dialog()
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
+
+    def show_tunnel_log(self) -> None:
+        dialog = Gtk.Dialog(title="Tunnel log", transient_for=self, modal=True)
+        dialog.set_default_size(640, 420)
+        content = dialog.get_content_area()
+        content.get_style_context().add_class("dialog-body")
+        content.set_spacing(10)
+        content.set_border_width(18)
+        content.pack_start(make_label("rathole client log (no secrets are logged)", "dialog-title"), False, False, 0)
+        content.pack_start(self._readonly_text_view(self.tunnel_proc.tail_log(300) or "No tunnel log yet."), True, True, 0)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
 
     def _build_authentication_page(self) -> Gtk.Box:
         page = self._new_page()
@@ -741,10 +1036,9 @@ class MainWindow(Gtk.Window):
         firewall_card.pack_start(firewall_row, False, False, 0)
         page.pack_start(firewall_card, False, False, 0)
 
-        page.pack_start(
-            make_label("REMOTE ACCESS (PLANNED)", "section-title"), False, False, 0
-        )
-        for fid in ("auto_tunnel", "mesh_network", "code_connect"):
+        page.pack_start(make_label("REMOTE ACCESS", "section-title"), False, False, 0)
+        page.pack_start(self._build_tunnel_summary_card(), False, False, 0)
+        for fid in ("mesh_network", "code_connect"):
             page.pack_start(self._build_coming_soon_card(fid), False, False, 0)
 
         why = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -763,6 +1057,86 @@ class MainWindow(Gtk.Window):
         )
         page.pack_start(why, False, False, 0)
         return page
+
+    def _build_tunnel_summary_card(self) -> Gtk.Box:
+        """Compact tunnel summary on the Network page."""
+        card = make_card("Remote access tunnel", "Outbound tunnel to your VPS relay (rathole).")
+        row = make_row(10)
+        self._dynamic["tun_net_badge"] = make_badge("Disabled", "muted")
+        row.pack_start(self._dynamic["tun_net_badge"], False, False, 0)
+        self._dynamic["tun_net_status"] = make_label("", "body", wrap=True)
+        row.pack_start(self._dynamic["tun_net_status"], True, True, 0)
+        card.pack_start(row, False, False, 0)
+        row2 = make_row(8)
+        row2.pack_start(
+            make_button(
+                "Open Remote access",
+                "secondary",
+                lambda: self.show_page("connection"),
+            ),
+            False,
+            False,
+            0,
+        )
+        card.pack_start(row2, False, False, 0)
+        return card
+
+    def _refresh_tunnel_widgets(self) -> None:
+        cfg = self.config.tunnel_config()
+        self._tunnel_cfg = cfg
+        running = self.tunnel_proc.is_running()
+        badge = self._dynamic.get("tun_status_badge")
+        if badge is not None:
+            if not cfg.enabled:
+                set_badge(badge, "Disabled", "muted")
+            elif running:
+                set_badge(badge, "Connected", "success")
+            elif self.tunnel_proc.last_error:
+                set_badge(badge, "Error", "warning")
+            else:
+                set_badge(badge, "Stopped", "muted")
+        endpoint = self._dynamic.get("tun_endpoint_label")
+        if endpoint is not None:
+            endpoint.set_text(
+                f"{cfg.server_host}:{cfg.public_port}" if (cfg.enabled and running) else "—"
+            )
+        status = self._dynamic.get("tun_status_label")
+        if status is not None:
+            if not cfg.enabled:
+                text = "Tunnel disabled."
+            elif running:
+                text = "Connected — clients reach this desktop at the public address above."
+            elif self.tunnel_proc.last_error:
+                text = f"Error: {self.tunnel_proc.last_error}"
+            else:
+                text = "Stopped. Press Start Tunnel to connect out to your VPS."
+            status.set_text(text)
+        net_badge = self._dynamic.get("tun_net_badge")
+        if net_badge is not None:
+            if cfg.enabled and running:
+                set_badge(net_badge, "Connected", "success")
+            elif cfg.enabled:
+                set_badge(net_badge, "Stopped", "muted")
+            else:
+                set_badge(net_badge, "Disabled", "muted")
+        net_status = self._dynamic.get("tun_net_status")
+        if net_status is not None:
+            if not cfg.enabled:
+                net_status.set_text("Disabled.")
+            elif running:
+                net_status.set_text(f"Connected — public endpoint {cfg.server_host}:{cfg.public_port}")
+            elif self.tunnel_proc.last_error:
+                net_status.set_text(f"Error: {self.tunnel_proc.last_error}")
+            else:
+                net_status.set_text("Stopped.")
+
+    def _sync_tunnel_after_vnc_change(self) -> None:
+        """Re-point the tunnel at the current VNC port when the server port changes."""
+        cfg = self.config.tunnel_config()
+        if not cfg.enabled or not self.tunnel_proc.is_running():
+            return
+        self.tunnel_proc.stop()
+        self.start_tunnel(silent=True)
 
     def _build_coming_soon_card(self, feature_id: str) -> Gtk.Box:
         feature = get_feature(feature_id)
@@ -1106,6 +1480,10 @@ class MainWindow(Gtk.Window):
 
     def _on_destroy(self, *_args) -> None:
         try:
+            self.tunnel_proc.stop()
+        except Exception:
+            pass
+        try:
             self.engine.stop()
         except Exception:
             pass
@@ -1313,6 +1691,7 @@ class MainWindow(Gtk.Window):
             f"listen mode: {diag.get('listen_mode', listen_mode)}\n"
             f"log file:    {self.engine.log_file}"
         )
+        self._refresh_tunnel_widgets()
 
     def _rebuild_address_list(self, ips: list[str], port: int) -> None:
         box = self._dynamic["addr_list_box"]
@@ -1421,6 +1800,9 @@ class MainWindow(Gtk.Window):
         try:
             self.engine.start()
             self.refresh()
+            cfg = self.config.tunnel_config()
+            if cfg.enabled and cfg.auto_start:
+                self.start_tunnel(silent=True)
             self.show_toast("Server started")
             return True
         except (EngineError, AuthError) as exc:
@@ -1582,6 +1964,7 @@ class MainWindow(Gtk.Window):
         try:
             if self.engine.is_running():
                 self.engine.reload_if_running()
+            self._sync_tunnel_after_vnc_change()
             self._addr_sig = None
             self.refresh()
             self.refresh_firewall()
@@ -1601,6 +1984,7 @@ class MainWindow(Gtk.Window):
         try:
             if self.engine.is_running():
                 self.engine.reload_if_running()
+            self._sync_tunnel_after_vnc_change()
             self.refresh()
             self.refresh_firewall()
             self.show_toast(f"Port set to {port}")

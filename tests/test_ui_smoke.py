@@ -362,5 +362,208 @@ class TestUiSmoke(unittest.TestCase):
         self.assertIn("listen_mode_changed", text)
 
 
+class FakeTunnel:
+    """Stand-in for TunnelProcess in UI tests."""
+
+    def __init__(self, fail_with: str | None = None):
+        self.running = False
+        self.last_error = None
+        self.started = 0
+        self.stopped = 0
+        self._fail_with = fail_with
+
+    def is_running(self) -> bool:
+        return self.running
+
+    def stop(self) -> None:
+        self.stopped += 1
+        self.running = False
+
+    def start(self, cfg, client_path) -> int:
+        self.started += 1
+        if self._fail_with:
+            self.last_error = self._fail_with
+            raise RuntimeError(self._fail_with)
+        self.running = True
+        return 1234
+
+    def tail_log(self, lines: int = 200) -> str:
+        return ""
+
+
+def _collect_texts(widget) -> list[str]:
+    texts: list[str] = []
+    if widget is None:
+        return texts
+    if isinstance(widget, Gtk.TextView):
+        texts.append(widget.get_buffer().get_text())
+    try:
+        children = widget.get_children()
+    except Exception:
+        children = []
+    for child in children:
+        texts.extend(_collect_texts(child))
+    return texts
+
+
+def _find_buttons(widget, label: str) -> list:
+    found = []
+    if widget is None:
+        return found
+    if isinstance(widget, Gtk.Button) and widget.get_label() == label:
+        found.append(widget)
+    try:
+        children = widget.get_children()
+    except Exception:
+        children = []
+    for child in children:
+        found.extend(_find_buttons(child, label))
+    return found
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "GTK/PyGObject not available")
+class TestTunnelUi(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.bin_dir = self.tmp / "bin"
+        self.bin_dir.mkdir()
+        fake = self.bin_dir / "vncpasswd"
+        fake.write_text("#!/bin/sh\nprintf '12345678'\n")
+        fake.chmod(0o755)
+        self._old_env = {}
+        for key, val in {
+            "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
+            "FREEVNC_BIN_DIR": str(self.bin_dir),
+            "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
+            "HOME": str(self.tmp),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+            "FREEVNC_BUNDLED": None,
+        }.items():
+            self._old_env[key] = os.environ.get(key)
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        from app.config import ConfigStore
+        from app.ui.app_window import MainWindow
+
+        self.config = ConfigStore(Path(self.tmp / "cfg"))
+        self.engine = FakeEngine(self.config)
+        self.window = MainWindow(self.config, self.engine, auto_refresh=False)
+        self.window.show_all()
+        self.window.refresh()
+        self._pump()
+
+    def tearDown(self):
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+        for key, val in self._old_env.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self._tmp.cleanup()
+
+    def _pump(self):
+        from gi.repository import Gtk
+
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+
+    def _save_tunnel_config(self, **overrides):
+        from app import tunnel
+
+        cfg = tunnel.TunnelConfig(
+            enabled=True,
+            server_host="relay.example.com",
+            server_port=2333,
+            public_port=5901,
+            transport="tcp",
+            token="tok-test",
+            server_private_key="priv-b64",
+            server_public_key="pub-b64",
+            vnc_port=5900,
+        )
+        for key, value in overrides.items():
+            setattr(cfg, key, value)
+        self.config.save_tunnel_config(cfg)
+        return cfg
+
+    def _install_fake_tunnel(self, fail_with: str | None = None) -> FakeTunnel:
+        fake = FakeTunnel(fail_with=fail_with)
+        self.window.tunnel_proc = fake  # type: ignore[assignment]
+        return fake
+
+    def test_remote_access_card_renders_on_connection_page(self):
+        self.window.show_page("connection")
+        self._pump()
+        badge = self.window._dynamic["tun_status_badge"]
+        self.assertIn("Disabled", badge.get_text())
+        self.assertEqual(self.window._dynamic["tun_endpoint_label"].get_text(), "—")
+        self.assertIn("Tunnel disabled", self.window._dynamic["tun_status_label"].get_text())
+        self.assertIsNotNone(self.window._dynamic["tun_host_entry"])
+        self.assertIsNotNone(self.window._dynamic["tun_export_btn"])
+
+    def test_tunnel_start_updates_status(self):
+        self._save_tunnel_config()
+        fake = self._install_fake_tunnel()
+        self.window.show_page("connection")
+        self._pump()
+        self.assertTrue(self.window.start_tunnel())
+        self._pump()
+        self.assertEqual(fake.started, 1)
+        self.assertIn("Connected", self.window._dynamic["tun_status_badge"].get_text())
+        self.assertEqual(
+            self.window._dynamic["tun_endpoint_label"].get_text(),
+            "relay.example.com:5901",
+        )
+        self.assertIn("Connected", self.window._dynamic["tun_status_label"].get_text())
+
+    def test_tunnel_error_shows_last_error(self):
+        self._save_tunnel_config()
+        self._install_fake_tunnel(fail_with="boom")
+        self.window.show_page("connection")
+        self._pump()
+        self.assertFalse(self.window.start_tunnel())
+        self._pump()
+        self.assertIn("Error", self.window._dynamic["tun_status_badge"].get_text())
+        self.assertIn("boom", self.window._dynamic["tun_status_label"].get_text())
+
+    def test_export_dialog_contains_server_private_key_and_unit(self):
+        self._save_tunnel_config(transport="noise")
+        dialog = self.window._build_vps_export_dialog()
+        try:
+            texts = "\n".join(_collect_texts(dialog))
+            self.assertIn("local_private_key", texts)
+            self.assertIn("priv-b64", texts)
+            self.assertIn("ExecStart", texts)
+            self.assertIn("rathole server", texts)
+            unit_texts = [t for t in texts.splitlines() if "ExecStart" in t]
+            # The systemd unit must not carry the token (it lives in server.toml only).
+            self.assertTrue(unit_texts)
+            self.assertNotIn("tok-test", "\n".join(unit_texts))
+        finally:
+            dialog.destroy()
+
+    def test_network_page_has_live_tunnel_summary(self):
+        self.window.show_page("network")
+        self._pump()
+        badge = self.window._dynamic["tun_net_badge"]
+        self.assertIn("Disabled", badge.get_text())
+        buttons = _find_buttons(self.window, "Open Remote access")
+        self.assertTrue(buttons, "expected an Open Remote access button on the Network page")
+
+    def test_dashboard_open_remote_access_navigates(self):
+        self.window.show_page("dashboard")
+        self._pump()
+        button = self.window._dynamic["dash_open_remote_btn"]
+        button.clicked()
+        self._pump()
+        self.assertEqual(self.window.stack.get_visible_child_name(), "connection")
+
+
 if __name__ == "__main__":
     unittest.main()

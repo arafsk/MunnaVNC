@@ -58,9 +58,9 @@ FEATURES: tuple[Feature, ...] = (
     ),
     Feature(
         "auto_tunnel",
-        "Automatic tunnel",
-        "Server connects out to a relay so prebuilt VNC clients can connect remotely without client setup.",
-        "coming_soon",
+        "Remote access tunnel (self-hosted relay)",
+        "Outbound tunnel to the user's own VPS (rathole): the app shows the public endpoint and tunnel status, and prebuilt VNC clients can connect remotely without client setup.",
+        "active",
         "network",
         "☁",
     ),
