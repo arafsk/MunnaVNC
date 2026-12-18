@@ -130,7 +130,7 @@
 **Interfaces:**
 - Produces: `rathole` on `PATH`/bundled dir in the AppImage for x86_64 and aarch64; license file `usr/share/freevnc/licenses/RATHOLE-APACHE-2.0.txt` plus source link; Licenses dialog mentions rathole v0.5.0 Apache-2.0.
 
-- [ ] **Step 1: Add a build step** in `build_inside.sh`: download `rathole-x86_64-unknown-linux-musl.zip` (or aarch64 for that platform) from the v0.5.0 release, unzip, verify it runs (`rathole --version`), install as `usr/bin/rathole` with mode 0755, copy the Apache-2.0 text into `usr/share/freevnc/licenses/`. Pin the version; add a build-arg override (`RATHOLE_VERSION`).
+- [ ] **Step 1: Add a build step** in `build_inside.sh`: download the rathole v0.5.0 release zip for the target platform — `rathole-x86_64-unknown-linux-gnu.zip` on x86_64 (glibc-linked; the AppImage already uses host glibc) or `rathole-aarch64-unknown-linux-musl.zip` on aarch64 (static) — unzip, verify it runs (`rathole --version`), install as `usr/bin/rathole` with mode 0755, copy the Apache-2.0 text into `usr/share/freevnc/licenses/`. Pin the version; add a build-arg override (`RATHOLE_VERSION`).
 - [ ] **Step 2: Verify in a clean container** per AGENTS.md: build the AppImage, extract-and-run in a container without host Python/GTK/TigerVNC, and confirm `rathole --version` resolves from the bundle (`FREEVNC_BIN_DIR`/PATH behavior) — with a quick smoke that the binary starts (`ratholo client --help` equivalent; use `--help`).
 - [ ] **Step 3: Update the Licenses dialog** to list rathole v0.5.0 (Apache-2.0, source: https://github.com/rathole-org/rathole).
 - [ ] **Step 4: Commit** `bundle rathole v0.5.0 in AppImage with license`.
