@@ -108,6 +108,7 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   - PASS tunnel client auto-reconnected after server restart
   - PASS tunnel stays up with engine down and recovers after restart
   - PASS tunnel/VM processes stopped and ports released
+- AppImage (Task 8): `./packaging/build_appimage.sh` → `dist/FreeVNC-Server-x86_64.AppImage` (52 MB) + `.sha256` (verified OK). Clean-container check in `ubuntu:24.04` with only Xvfb/xauth/xdotool and runtime libs (no host Python/GTK/TigerVNC): the AppImage (`--appimage-extract-and-run`, no FUSE) launches and its `freevnc-server` window maps under Xvfb. The extracted AppDir contains `usr/bin/rathole` reporting Build Version 0.5.0 with base64/noise/server/client/tls features, and `usr/share/freevnc/licenses/RATHOLE-APACHE-2.0.txt`.
 
 ## Not yet verified in this prototype
 
