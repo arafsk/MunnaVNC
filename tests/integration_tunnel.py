@@ -100,7 +100,7 @@ def main() -> int:
         vnc_port=vnc_port,
     )
     cfg.ensure_keys(rathole)
-    client_path, server_path = tunnel.write_tunnel_configs(cfg, tmp / "tunnel")
+    client_path, server_path = tunnel_mod.write_tunnel_configs(cfg, tmp / "tunnel")
 
     eng = ServerEngine(store)
     port = eng.start()
