@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import audit, auth, config, engine, features, firewall, network, paths  # noqa: E402
+from app import audit, auth, config, engine, features, firewall, network, paths, tunnel as tunnel_mod  # noqa: E402
 from app import main as app_main  # noqa: E402
 
 
@@ -658,6 +658,73 @@ class TestCli(FakeVncPasswdMixin, unittest.TestCase):
         eng.stop.assert_called_once()
         self.assertIn("5914", out.getvalue())
         self.assertNotIn("abcd", out.getvalue())
+
+
+class HeadlessTunnelTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.bin_dir = self.tmp / "bin"
+        self.bin_dir.mkdir()
+        shim = self.bin_dir / "rathole"
+        shim.write_text("#!/bin/sh\nsleep 30\n")
+        shim.chmod(0o755)
+        self._old_env = {}
+        for key, val in {
+            "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
+            "FREEVNC_BIN_DIR": str(self.bin_dir),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+        }.items():
+            self._old_env[key] = os.environ.get(key)
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+
+    def tearDown(self):
+        for key, val in self._old_env.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self._tmp.cleanup()
+
+    def _enabled_config(self, **overrides):
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        cfg = tunnel_mod.TunnelConfig(
+            enabled=True,
+            server_host="127.0.0.1",
+            server_port=2333,
+            public_port=5991,
+            transport="tcp",
+            token="tok-test",
+            vnc_port=5999,
+        )
+        for key, value in overrides.items():
+            setattr(cfg, key, value)
+        store.save_tunnel_config(cfg)
+        return store
+
+    def test_start_headless_tunnel_starts_process(self):
+        store = self._enabled_config()
+        proc = app_main._start_headless_tunnel(store)
+        self.assertIsNotNone(proc)
+        assert proc is not None
+        try:
+            self.assertTrue(proc.is_running())
+            self.assertTrue((Path(self.tmp / "cfg" / "tunnel" / "client.toml")).is_file())
+        finally:
+            proc.stop()
+        self.assertFalse(proc.is_running())
+
+    def test_start_headless_tunnel_disabled_returns_none(self):
+        store = self._enabled_config(enabled=False)
+        self.assertIsNone(app_main._start_headless_tunnel(store))
+
+    def test_start_headless_tunnel_missing_binary_returns_none(self):
+        store = self._enabled_config()
+        with mock.patch.object(tunnel_mod, "rathole_binary", return_value=None):
+            self.assertIsNone(app_main._start_headless_tunnel(store))
 
 
 if __name__ == "__main__":

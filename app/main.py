@@ -8,7 +8,7 @@ import signal
 import sys
 import time
 
-from . import APP_NAME, __version__, audit
+from . import APP_NAME, __version__, audit, tunnel as tunnel_mod
 from .auth import AuthError
 from .config import ConfigStore
 from .engine import EngineError, ServerEngine, detect_session
@@ -66,6 +66,26 @@ def apply_cli_overrides(config: ConfigStore, args: argparse.Namespace) -> list[s
     return changed
 
 
+def _start_headless_tunnel(config: ConfigStore) -> tunnel_mod.TunnelProcess | None:
+    """Start the rathole client when the tunnel is enabled; return its process (or None)."""
+    cfg = config.tunnel_config()
+    if not cfg.enabled:
+        return None
+    proc = tunnel_mod.TunnelProcess(config.dir)
+    try:
+        client_path, _ = tunnel_mod.write_tunnel_configs(cfg, config.dir / "tunnel")
+        proc.start(cfg, client_path)
+    except (RuntimeError, OSError) as exc:
+        print(f"Tunnel error: {exc}", file=sys.stderr, flush=True)
+        return None
+    print(
+        f"Tunnel: connected to {cfg.server_host}:{cfg.public_port} "
+        f"(backend={cfg.transport})",
+        flush=True,
+    )
+    return proc
+
+
 def run_headless(config: ConfigStore, engine: ServerEngine | None = None) -> int:
     """Run the VNC engine without GTK until SIGINT/SIGTERM (or process exit)."""
     engine = engine or ServerEngine(config)
@@ -88,6 +108,8 @@ def run_headless(config: ConfigStore, engine: ServerEngine | None = None) -> int
         flush=True,
     )
     print(f"Config directory: {config.dir}", flush=True)
+
+    tunnel_proc = _start_headless_tunnel(config)
 
     stop = False
 
@@ -117,6 +139,8 @@ def run_headless(config: ConfigStore, engine: ServerEngine | None = None) -> int
             code = 1
     finally:
         engine.stop()
+        if tunnel_proc is not None:
+            tunnel_proc.stop()
     return code
 
 
