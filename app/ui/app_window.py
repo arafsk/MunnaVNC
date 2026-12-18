@@ -592,6 +592,7 @@ class MainWindow(Gtk.Window):
         self.tun_host_entry.set_placeholder_text("relay.example.com or VPS IP")
         self.tun_host_entry.set_width_chars(30)
         grid_row.pack_start(self.tun_host_entry, True, True, 0)
+        self._dynamic["tun_host_entry"] = self.tun_host_entry
         form.pack_start(grid_row, False, False, 0)
 
         grid_row = make_row(10)
@@ -626,6 +627,11 @@ class MainWindow(Gtk.Window):
         buttons.pack_start(self.tun_export_btn, False, False, 0)
         self.tun_log_btn = make_button("Show tunnel log", "ghost", self.show_tunnel_log)
         buttons.pack_start(self.tun_log_btn, False, False, 0)
+        self._dynamic["tun_export_btn"] = self.tun_export_btn
+        self._dynamic["tun_start_btn"] = self.tun_start_btn
+        self._dynamic["tun_stop_btn"] = self.tun_stop_btn
+        self._dynamic["tun_log_btn"] = self.tun_log_btn
+        self._dynamic["tun_apply_btn"] = self.tun_apply_btn
         card.pack_start(buttons, False, False, 0)
 
         self._dynamic["tun_status_label"] = make_label("", "body", wrap=True)

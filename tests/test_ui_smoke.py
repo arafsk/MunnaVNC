@@ -396,7 +396,8 @@ def _collect_texts(widget) -> list[str]:
     if widget is None:
         return texts
     if isinstance(widget, Gtk.TextView):
-        texts.append(widget.get_buffer().get_text())
+        buffer = widget.get_buffer()
+        texts.append(buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False))
     try:
         children = widget.get_children()
     except Exception:
@@ -527,7 +528,10 @@ class TestTunnelUi(unittest.TestCase):
         self._install_fake_tunnel(fail_with="boom")
         self.window.show_page("connection")
         self._pump()
-        self.assertFalse(self.window.start_tunnel())
+        from unittest import mock
+
+        with mock.patch("app.ui.app_window.show_error_dialog"):
+            self.assertFalse(self.window.start_tunnel())
         self._pump()
         self.assertIn("Error", self.window._dynamic["tun_status_badge"].get_text())
         self.assertIn("boom", self.window._dynamic["tun_status_label"].get_text())
