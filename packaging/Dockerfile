@@ -35,4 +35,18 @@ RUN git clone --depth 1 --branch v1.16.2 https://github.com/TigerVNC/tigervnc.gi
 
 RUN python3 -m pip install --break-system-packages -q pyinstaller
 
+# rathole tunnel binary (Apache-2.0, v0.5.0) for integration tests.
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) asset="rathole-x86_64-unknown-linux-gnu.zip" ;; \
+      arm64) asset="rathole-aarch64-unknown-linux-musl.zip" ;; \
+      *) echo "Unsupported arch: $arch"; exit 1 ;; \
+    esac; \
+    curl -sSL -o /tmp/rathole.zip "https://github.com/rathole-org/rathole/releases/download/v0.5.0/${asset}"; \
+    python3 -c "import zipfile; zipfile.ZipFile('/tmp/rathole.zip').extractall('/tmp/rathole')"; \
+    install -m 0755 "$(find /tmp/rathole -type f -name rathole | head -1)" /usr/local/bin/rathole; \
+    /usr/local/bin/rathole --version >/dev/null; \
+    rm -rf /tmp/rathole /tmp/rathole.zip
+
 WORKDIR /src

@@ -68,7 +68,7 @@ cp -a dist/freevnc-server/. "$APPDIR/usr/bin/freevnc-server/"
 
 # Copy engine binaries and their non-glibc shared libraries into the AppDir
 python3 - <<'PY'
-import os, shutil, subprocess
+import os, shutil, subprocess, urllib.request, zipfile
 from pathlib import Path
 
 appdir = Path("packaging/AppDir")
@@ -157,6 +157,60 @@ for tool, source, target_name in tool_sources:
         copied_libs.add(name)
         shutil.copy2(libpath, lib_dir / name)
     print(f"bundled {tool} from {source} -> .real/{target_name}")
+
+# rathole tunnel binary (Apache-2.0) with its non-glibc closure and license.
+rathole_version = os.environ.get("RATHOLE_VERSION", "0.5.0")
+_machine = os.uname().machine
+rathole_asset = (
+    "rathole-aarch64-unknown-linux-musl.zip"
+    if _machine in ("aarch64", "arm64")
+    else "rathole-x86_64-unknown-linux-gnu.zip"
+)
+rathole_zip = Path("/tmp/rathole.zip")
+urllib.request.urlretrieve(
+    f"https://github.com/rathole-org/rathole/releases/download/v{rathole_version}/{rathole_asset}",
+    rathole_zip,
+)
+rathole_extract = Path("/tmp/rathole-extract")
+rathole_extract.mkdir(exist_ok=True)
+with zipfile.ZipFile(rathole_zip) as zf:
+    zf.extractall(rathole_extract)
+rathole_src = next((p for p in rathole_extract.rglob("rathole") if p.is_file()), None)
+if rathole_src is None:
+    raise SystemExit("ERROR: rathole binary not found in release zip")
+rathole_real = real_dir / "rathole"
+shutil.copy2(rathole_src.resolve(), rathole_real)
+os.chmod(rathole_real, 0o755)
+(bin_dir / "rathole").write_text(wrapper_script("rathole", "rathole"))
+os.chmod(bin_dir / "rathole", 0o755)
+out = subprocess.run(["ldd", str(rathole_real)], capture_output=True, text=True).stdout
+for line in out.splitlines():
+    line = line.strip()
+    if "=>" not in line:
+        continue
+    name, rest = line.split("=>", 1)
+    name = name.strip()
+    rest = rest.strip()
+    if any(name.startswith(p) for p in skip_prefixes):
+        continue
+    if rest.startswith("not found"):
+        print(f"WARNING: rathole dependency not found: {name}")
+        continue
+    libpath = rest.split(" (")[0].strip()
+    if not libpath or not Path(libpath).is_file():
+        continue
+    if name in copied_libs:
+        continue
+    copied_libs.add(name)
+    shutil.copy2(libpath, lib_dir / name)
+print(f"bundled rathole {rathole_version} from {rathole_asset} -> .real/rathole")
+license_src = Path("packaging/licenses/RATHOLE-APACHE-2.0.txt")
+if not license_src.is_file():
+    raise SystemExit("ERROR: packaging/licenses/RATHOLE-APACHE-2.0.txt missing")
+licenses_out = share_dir / "licenses"
+licenses_out.mkdir(parents=True, exist_ok=True)
+shutil.copy2(license_src, licenses_out / "RATHOLE-APACHE-2.0.txt")
+print("bundled rathole Apache-2.0 license text")
 
 print(f"copied {len(copied_libs)} shared libraries into {lib_dir}")
 PY

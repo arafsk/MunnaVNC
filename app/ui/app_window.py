@@ -2088,7 +2088,10 @@ class MainWindow(Gtk.Window):
             "OpenSSL: Apache-style OpenSSL license.\n"
             "Python: PSF License.\n"
             "GTK / PyGObject: LGPL/GPL-compatible licenses.\n"
-            "PyInstaller: GPL with bootloader exception.\n\n"
+            "PyInstaller: GPL with bootloader exception.\n"
+            "rathole v0.5.0 (tunnel transport): Apache-2.0, "
+            "https://github.com/rathole-org/rathole — full license text and source offer "
+            "are shipped in the AppImage under usr/share/freevnc/licenses/.\n\n"
             "This prototype is provided as-is without warranty. Use on trusted networks and review "
             "docs/SECURITY.md before exposing it to untrusted networks."
         )
