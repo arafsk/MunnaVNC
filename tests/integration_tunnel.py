@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,12 @@ def wait_until_port(port: int, timeout: float = 10.0) -> None:
             return
         time.sleep(0.2)
     raise AssertionError(f"port {port} did not open within {timeout}s")
+
+
+def port_open(port: int, timeout: float = 2.0) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(timeout)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
 def main() -> int:
@@ -162,6 +169,18 @@ def main() -> int:
         out = run_viewer(public_port, store.password_file, mode="connected")
         assert "TLSVnc" in out
         print("PASS tunnel client auto-reconnected after server restart", flush=True)
+
+        # Tunnel up but VNC engine stopped: the tunnel stays connected and the
+        # public port still accepts TCP, but forwarding fails at the VNC layer;
+        # starting the engine again recovers without touching the tunnel.
+        eng.stop()
+        time.sleep(1)
+        assert tunnel_proc.is_running(), "tunnel must stay running while VNC engine is down"
+        assert port_open(public_port), "public port must stay open while engine is down"
+        eng.start()
+        wait_until_port(vnc_port, timeout=10)
+        run_viewer(public_port, store.password_file, mode="connected")
+        print("PASS tunnel stays up with engine down and recovers after restart", flush=True)
     finally:
         tunnel_proc.stop()
         server_proc.terminate()
