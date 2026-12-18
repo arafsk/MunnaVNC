@@ -59,7 +59,7 @@
 - Test: `tests/test_tunnel.py` (append)
 
 **Interfaces:**
-- Produces: `TunnelProcess` with `start(cfg) -> None`, `stop() -> None`, `is_running() -> bool`, `pid() -> int | None`, `status() -> str` (`"stopped" | "starting" | "running" | "error"`), `last_error: str | None`, `tail_log(lines: int) -> str`, plus `rathole_binary() -> str | None` using `find_binary("rathole")`.
+- Produces: `TunnelProcess` with `start(cfg, client_config_path) -> int` (returns pid), `stop() -> None`, `is_running() -> bool`, `pid() -> int | None`, `status() -> str` (`"stopped" | "starting" | "running" | "error"`), `last_error: str | None`, `tail_log(lines: int) -> str`, plus `rathole_binary() -> str | None` using `find_binary("rathole")`. The caller supplies the client TOML path written by `write_tunnel_configs` (Task 1) — the process manager does not write config files.
 - Consumes: `TunnelConfig` from Task 1; `clean_subprocess_env`, `find_binary` from `app/paths.py`.
 
 - [ ] **Step 1: Write the failing test**: a fake `rathole` shim (shell script in tmpdir that logs its argv/env and sleeps) installed via `FREEVNC_BIN_DIR`/monkeypatched `find_binary`; assert `start()` launches it with the generated client config, `is_running()` true, `stop()` terminates the group and `is_running()` false, and `tail_log()` returns the shim's output; assert the child env does **not** contain `_internal` (call `clean_subprocess_env` and check).

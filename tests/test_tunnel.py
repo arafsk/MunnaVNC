@@ -6,6 +6,7 @@ import base64
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -100,6 +101,115 @@ class TunnelConfigGenerationTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             tunnel.build_client_config(cfg)
+
+
+class TunnelProcessTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.bin_dir = self.tmp / "bin"
+        self.bin_dir.mkdir()
+        self.shim_log = self.bin_dir / "shim.log"
+        shim = self.bin_dir / "rathole"
+        shim.write_text(
+            "#!/bin/sh\n"
+            f'echo "ARGS:$@" >> "{self.shim_log}"\n'
+            f'echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "{self.shim_log}"\n'
+            "sleep 30\n"
+        )
+        shim.chmod(0o755)
+        self._old_env = {}
+        for key, val in {
+            "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
+            "FREEVNC_BIN_DIR": str(self.bin_dir),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+        }.items():
+            self._old_env[key] = os.environ.get(key)
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self.proc = tunnel.TunnelProcess(self.tmp / "cfg")
+
+    def tearDown(self) -> None:
+        try:
+            self.proc.stop()
+        except Exception:
+            pass
+        for key, val in self._old_env.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self._tmp.cleanup()
+
+    def _tcp_cfg(self) -> tunnel.TunnelConfig:
+        return tunnel.TunnelConfig(
+            enabled=True,
+            server_host="127.0.0.1",
+            server_port=2333,
+            public_port=5991,
+            transport="tcp",
+            token="tok-test",
+            vnc_port=5999,
+        )
+
+    def _client_config(self) -> Path:
+        cfg = self._tcp_cfg()
+        client_path, _ = tunnel.write_tunnel_configs(cfg, self.tmp / "tunnel")
+        return client_path
+
+    def test_start_runs_rathole_with_config(self) -> None:
+        self.proc.start(self._tcp_cfg(), self._client_config())
+        try:
+            self.assertTrue(self.proc.is_running())
+            self.assertIsNotNone(self.proc.pid())
+            self.assertEqual(self.proc.status(), "running")
+            self.assertIn(str(self._client_config()), self.shim_log.read_text())
+        finally:
+            self.proc.stop()
+
+    def test_child_env_does_not_leak_internal(self) -> None:
+        self.proc.start(self._tcp_cfg(), self._client_config())
+        try:
+            env_line = [
+                line
+                for line in self.shim_log.read_text().splitlines()
+                if line.startswith("LD_LIBRARY_PATH=")
+            ][0]
+            self.assertNotIn("_internal", env_line)
+        finally:
+            self.proc.stop()
+
+    def test_stop_terminates_process(self) -> None:
+        self.proc.start(self._tcp_cfg(), self._client_config())
+        pid = int(self.proc.pid() or 0)
+        self.proc.stop()
+        self.assertFalse(self.proc.is_running())
+        self.assertIsNone(self.proc.pid())
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("rathole shim still alive after stop")
+
+    def test_tail_log_records_lifecycle(self) -> None:
+        self.proc.start(self._tcp_cfg(), self._client_config())
+        self.proc.stop()
+        log = self.proc.tail_log(100)
+        self.assertIn("Starting rathole client", log)
+        self.assertIn("Tunnel stopped", log)
+
+    def test_start_without_rathole_binary_raises(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(tunnel, "rathole_binary", return_value=None):
+            with self.assertRaises(RuntimeError):
+                self.proc.start(self._tcp_cfg(), self._client_config())
 
 
 if __name__ == "__main__":

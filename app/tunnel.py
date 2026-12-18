@@ -211,6 +211,11 @@ class TunnelProcess:
         on_log: Callable[[str], None] | None = None,
     ):
         self.config_dir = Path(config_dir)
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.config_dir, 0o700)
+        except OSError:
+            pass
         self.log_file = self.config_dir / "tunnel.log"
         self._proc: subprocess.Popen[bytes] | None = None
         self._on_log = on_log
