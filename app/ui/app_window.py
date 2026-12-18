@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import gi
@@ -376,6 +377,19 @@ class MainWindow(Gtk.Window):
             text_box.pack_start(make_label(feature.title, "body"), False, False, 0)
             text_box.pack_start(make_label(feature.description, "muted", wrap=True), False, False, 0)
             row.pack_start(text_box, True, True, 0)
+            if feature.id == "clipboard_sync":
+                session = detect_session()
+                if session.session_type == "x11" and session.supported:
+                    row.pack_end(make_badge("Active (X11)", "success"), False, False, 0)
+                else:
+                    row.pack_end(
+                        make_badge("Unavailable (Wayland)", "warning"), False, False, 0
+                    )
+                cap_card.pack_start(row, False, False, 0)
+                cap_card.pack_start(
+                    Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0
+                )
+                continue
             if feature.status == "active":
                 row.pack_end(make_badge("Active", "success"), False, False, 0)
             else:
@@ -715,6 +729,71 @@ class MainWindow(Gtk.Window):
         card.pack_start(row, False, False, 0)
         return card
 
+    def _build_clipboard_card(self) -> Gtk.Box:
+        feature = get_feature("clipboard_sync")
+        if feature is None:
+            return self._build_coming_soon_card("clipboard_sync")
+        session = detect_session()
+        x11 = session.session_type == "x11" and session.supported
+        card = make_card(f"{feature.icon}  {feature.title}", feature.description, css="card")
+
+        badge_row = make_row(8)
+        if x11:
+            badge_row.pack_start(make_badge("Active (X11)", "success"), False, False, 0)
+        else:
+            badge_row.pack_start(
+                make_badge("Unavailable (Wayland)", "warning"), False, False, 0
+            )
+        card.pack_start(badge_row, False, False, 0)
+
+        if x11:
+            status = (
+                "Active — the local X clipboard is shared with connected VNC clients. "
+                "Copy text here and paste it in your VNC client, or copy text in the "
+                "VNC session and paste it here."
+            )
+            engine = "Engine: x0vncserver (TigerVNC X11 server)."
+            self._dynamic["clipboard_test_button"] = make_button(
+                "Copy test text", "primary", self.copy_clipboard_test_text
+            )
+            card.pack_start(self._dynamic["clipboard_test_button"], False, False, 0)
+        else:
+            status = (
+                "Not available — the bundled w0vncserver 1.16.2 has no clipboard support. "
+                "Clipboard stays unavailable until the engine is replaced with a build "
+                "that supports w0vncserver clipboard."
+            )
+            engine = "Engine: w0vncserver (TigerVNC Wayland server)."
+            self._dynamic["clipboard_test_button"] = None
+        self._dynamic["clipboard_status_label"] = make_label(status, "body", wrap=True)
+        card.pack_start(self._dynamic["clipboard_status_label"], False, False, 0)
+        self._dynamic["clipboard_engine_label"] = make_label(engine, "muted", wrap=True)
+        card.pack_start(self._dynamic["clipboard_engine_label"], False, False, 0)
+
+        if x11:
+            howto = (
+                "How to test: click Copy test text, then paste it into your VNC client. "
+                "To test the other direction, copy text inside the VNC session and paste it here."
+            )
+        else:
+            howto = (
+                "No test action is available on Wayland with this engine build. "
+                "Clipboard support requires a newer w0vncserver."
+            )
+        card.pack_start(make_label(howto, "muted", wrap=True), False, False, 0)
+        card.pack_start(
+            make_label(
+                "Limits: text only (no images/files), about 256 KiB per update, "
+                "and the VNC client must have clipboard sync enabled.",
+                "muted",
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        return card
+
     def _build_display_page(self) -> Gtk.Box:
         page = self._new_page()
         session_card = make_card("Display session", "Detection runs automatically.")
@@ -773,9 +852,9 @@ class MainWindow(Gtk.Window):
         banner.get_style_context().add_class("banner-info")
         banner.pack_start(
             make_label(
-                "These session and viewer features are on the roadmap. The product surface is ready: "
-                "clicking any button opens the shared Coming Soon dialog. Core remote desktop itself "
-                "is handled by TigerVNC (screen, mouse, keyboard, clipboard basics).",
+                "These session and viewer features are on the roadmap. Clipboard sync is active "
+                "on X11 (TigerVNC handles it); the rest open the shared Coming Soon dialog. "
+                "Core remote desktop itself is handled by TigerVNC (screen, mouse, keyboard).",
                 wrap=True,
             ),
             False,
@@ -788,7 +867,10 @@ class MainWindow(Gtk.Window):
                 "permissions",
                 "mobile_client",
             ):
-                page.pack_start(self._build_coming_soon_card(feature.id), False, False, 0)
+                if feature.id == "clipboard_sync":
+                    page.pack_start(self._build_clipboard_card(), False, False, 0)
+                else:
+                    page.pack_start(self._build_coming_soon_card(feature.id), False, False, 0)
         return page
 
     def _build_logs_page(self) -> Gtk.Box:
@@ -1328,6 +1410,13 @@ class MainWindow(Gtk.Window):
         ip = ips[0] if ips else "127.0.0.1"
         port = int(self.config.get("port", 5900))
         self.copy_text(connection_string(ip, port), "connection address")
+
+    def copy_clipboard_test_text(self) -> None:
+        text = f"MunnaVNC clipboard test {os.getpid()}-{time.time_ns()}"
+        copy_to_clipboard(text)
+        self.show_toast(
+            "Test text copied to the local clipboard. Paste it into your VNC client."
+        )
 
     def copy_master_password(self) -> None:
         pw = self.config.get_master_password()

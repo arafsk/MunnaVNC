@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -16,8 +17,9 @@ if str(ROOT) not in sys.path:
 try:
     import gi
 
+    gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk
+    from gi.repository import Gdk, Gtk
 
     GTK_AVAILABLE = True
 except Exception:  # pragma: no cover
@@ -149,6 +151,50 @@ class TestUiSmoke(unittest.TestCase):
         self.window.trigger_coming_soon("file_transfer", auto_close_ms=80)
         self._pump()
         # If dialog.run returned, the flow completed without exception.
+
+    def test_clipboard_card_and_copy_test(self):
+        from app.engine import detect_session
+
+        self.window.show_page("sessions")
+        self._pump()
+        status = self.window._dynamic.get("clipboard_status_label")
+        self.assertIsNotNone(status)
+        button = self.window._dynamic.get("clipboard_test_button")
+        session = detect_session()
+        if session.session_type == "x11" and session.supported:
+            self.assertIn("Active", status.get_text())
+            self.assertIsNotNone(button)
+            button.clicked()
+            self._pump()
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            deadline = time.time() + 3
+            text = None
+            while time.time() < deadline:
+                self._pump()
+                text = clipboard.wait_for_text()
+                if text:
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(text)
+            if text is None:
+                self.fail("clipboard did not return text")
+            self.assertTrue(text.startswith("MunnaVNC clipboard test"))
+        else:
+            self.assertIn("Not available", status.get_text())
+            self.assertIsNone(button)
+
+    def test_clipboard_card_wayland_unavailable(self):
+        from app.engine import SessionInfo
+
+        fake_session = SessionInfo("wayland", "wayland-0", True, "Wayland session detected.")
+        with unittest.mock.patch(
+            "app.ui.app_window.detect_session", return_value=fake_session
+        ):
+            card = self.window._build_clipboard_card()
+            self.assertIsNotNone(card)
+            status = self.window._dynamic["clipboard_status_label"]
+            self.assertIn("Not available", status.get_text())
+            self.assertIsNone(self.window._dynamic["clipboard_test_button"])
 
     def test_auth_toggle_switches_config(self):
         with unittest.mock.patch("app.ui.app_window.detect_pam_service", return_value="tigervnc"):

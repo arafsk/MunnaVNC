@@ -217,6 +217,15 @@ class TestFeatures(unittest.TestCase):
         self.assertIn("file_transfer", features.coming_soon_ids())
         self.assertNotIn("wayland", features.coming_soon_ids())
         self.assertEqual(features.get_feature("wayland").status, "active")
+        clipboard = features.get_feature("clipboard_sync")
+        self.assertIsNotNone(clipboard)
+        if clipboard is None:
+            self.fail("clipboard_sync feature missing")
+        self.assertEqual(clipboard.status, "active")
+        self.assertEqual(clipboard.title, "Clipboard sync")
+        self.assertIn("X11", clipboard.description)
+        self.assertIn("Wayland", clipboard.description)
+        self.assertNotIn("clipboard_sync", features.coming_soon_ids())
         for feature in features.FEATURES:
             self.assertIn(feature.status, ("active", "coming_soon"))
         self.assertTrue(features.features_by_category("network"))

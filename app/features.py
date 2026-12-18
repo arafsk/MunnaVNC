@@ -138,9 +138,10 @@ FEATURES: tuple[Feature, ...] = (
     ),
     Feature(
         "clipboard_sync",
-        "Clipboard sync controls",
-        "Fine-grained clipboard direction and policy controls.",
-        "coming_soon",
+        "Clipboard sync",
+        "X11: automatic text clipboard sync with any RFB client (TigerVNC Viewer, Remmina, RealVNC). "
+        "Wayland: not available with the bundled TigerVNC 1.16.2 w0vncserver.",
+        "active",
         "session",
         "☰",
     ),
