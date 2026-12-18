@@ -1,0 +1,238 @@
+"""HTTPS endpoint implementing the draft file-drop offers and tus uploads."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+
+from .tus import TusUploadStore
+
+log = logging.getLogger("freévnc.filedrop")
+
+HEX_DIGITS = set("0123456789abcdef")
+
+
+class FileDropEndpoint:
+    def __init__(
+        self,
+        cfg: dict,
+        decider: Callable[[dict], bool] | None = None,
+    ):
+        self.cfg = cfg
+        self.token = str(cfg["token"])
+        self.target_dir = Path(cfg["target_dir"])
+        self.policy = str(cfg.get("policy", "auto"))
+        self.decider = decider
+        self.store = TusUploadStore(
+            self.target_dir,
+            int(cfg.get("max_file", 2 * 1024 * 1024 * 1024)),
+            int(cfg.get("max_total", 4 * 1024 * 1024 * 1024)),
+        )
+        self.port = int(cfg.get("port", 0))
+        self.bind_host = str(cfg.get("bind_host", "0.0.0.0"))
+        self.last_error: str | None = None
+        self.received: list[dict] = []
+        self._server: _Server | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cfg["cert_path"], self.cfg["key_path"])
+        server = _Server(
+            (self.bind_host, self.port), _Handler, self
+        )
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        self._server = server
+        self.port = server.server_port
+        self._thread = threading.Thread(target=server.serve_forever, daemon=True)
+        self._thread.start()
+        log.info(
+            "File-drop endpoint listening on https://%s:%s/",
+            self.bind_host,
+            self.port,
+        )
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+        self.store.abort_all()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def handle_offers(self, payload: dict) -> dict:
+        results = []
+        for entry in payload.get("files") or []:
+            name = str(entry.get("name") or "")
+            size = int(entry.get("size") or 0)
+            sha = str(entry.get("sha256") or "").lower()
+            if len(sha) != 64 or any(ch not in HEX_DIGITS for ch in sha):
+                results.append({"result": "reject", "reason": "Invalid file checksum"})
+                continue
+            if self.store.known(sha):
+                results.append({"result": "known"})
+                continue
+            if self.policy == "ask":
+                if self.decider is None or not self.decider(entry):
+                    results.append({"result": "reject", "reason": "Approval required"})
+                    continue
+            upload, reason = self.store.create(name, size, sha)
+            if upload is None:
+                results.append(
+                    {"result": "reject", "reason": reason or "Cannot accept file"}
+                )
+                continue
+            results.append(
+                {
+                    "result": "accept",
+                    "upload": {"url": f"files/{upload.id}", "token": self.token},
+                }
+            )
+        links = [
+            {"result": "reject", "reason": "Link drops are not supported"}
+            for _ in payload.get("links") or []
+        ]
+        return {"files": results, "links": links}
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address, handler, endpoint: FileDropEndpoint):
+        super().__init__(address, handler)
+        self.endpoint = endpoint
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def endpoint(self) -> FileDropEndpoint:
+        return self.server.endpoint  # type: ignore[attr-defined]
+
+    def log_message(self, fmt: str, *args) -> None:
+        log.debug("%s - %s", self.address_string(), fmt % args)
+
+    def _authorized(self) -> bool:
+        return self.headers.get("Authorization", "") == f"Bearer {self.endpoint.token}"
+
+    def _send_json(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_tus(self, code: int, offset: int) -> None:
+        self.send_response(code)
+        self.send_header("Tus-Resumable", "1.0.0")
+        self.send_header("Upload-Offset", str(offset))
+        if code != 204:
+            self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _upload_id(self) -> str | None:
+        prefix = "/files/"
+        if not self.path.startswith(prefix):
+            return None
+        upload_id = self.path[len(prefix) :].split("?", 1)[0]
+        return upload_id or None
+
+    def do_POST(self) -> None:
+        if not self._authorized():
+            self._send_json(401, {"error": "unauthorized"})
+            return
+        if self.path.rstrip("/") != "/offers":
+            self._send_json(404, {"error": "not found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json(400, {"error": "invalid json"})
+            return
+        self._send_json(200, self.endpoint.handle_offers(payload))
+
+    def do_HEAD(self) -> None:
+        if not self._authorized():
+            self._send_json(401, {"error": "unauthorized"})
+            return
+        upload_id = self._upload_id()
+        upload = self.endpoint.store.head(upload_id) if upload_id else None
+        if upload is None:
+            self._send_json(404, {"error": "not found"})
+            return
+        self.send_response(200)
+        self.send_header("Tus-Resumable", "1.0.0")
+        self.send_header("Upload-Offset", str(upload.offset))
+        self.send_header("Upload-Length", str(upload.size))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_PATCH(self) -> None:
+        if not self._authorized():
+            self._send_json(401, {"error": "unauthorized"})
+            return
+        if self.headers.get("Tus-Resumable") != "1.0.0":
+            self._send_json(400, {"error": "Tus-Resumable: 1.0.0 required"})
+            return
+        upload_id = self._upload_id()
+        if upload_id is None:
+            self._send_json(404, {"error": "not found"})
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        data = self.rfile.read(length) if length else b""
+        upload, offset, error = self.endpoint.store.append(upload_id, data)
+        if error == "hash":
+            self._send_tus(460, offset)
+            return
+        if error == "overflow":
+            self._send_tus(409, offset)
+            return
+        if error == "unknown":
+            self._send_tus(404, offset)
+            return
+        if upload is None:
+            self._send_tus(404, offset)
+            return
+        if upload.completed and upload.saved_path:
+            self.endpoint.received.append(
+                {
+                    "name": upload.saved_path,
+                    "size": upload.size,
+                    "sha256": upload.sha256,
+                    "path": str(self.endpoint.target_dir / upload.saved_path),
+                }
+            )
+        self._send_tus(204, offset)
+
+    def do_GET(self) -> None:
+        if not self._authorized():
+            self._send_json(401, {"error": "unauthorized"})
+            return
+        if self.path.rstrip("/") != "/events":
+            self._send_json(404, {"error": "not found"})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        try:
+            while True:
+                self.wfile.write(b": ping\n\n")
+                self.wfile.flush()
+                time.sleep(15)
+        except (OSError, ConnectionError):
+            return

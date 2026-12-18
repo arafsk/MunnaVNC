@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import ssl
 import subprocess
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from app import config
 from app.filedrop import cert
+from app.filedrop.endpoint import FileDropEndpoint
 
 
 def _san_text(cert_path: Path) -> str:
@@ -109,6 +115,12 @@ class FileDropConfigTests(unittest.TestCase):
         self.config.ensure_filedrop_cert()
         self.assertEqual(Path(cert_path).read_bytes(), first)
 
+    def test_bind_host_follows_listen_mode(self) -> None:
+        self.config.set("listen_mode", "localhost")
+        self.assertEqual(self.config.filedrop_config()["bind_host"], "127.0.0.1")
+        self.config.set("listen_mode", "lan")
+        self.assertEqual(self.config.filedrop_config()["bind_host"], "0.0.0.0")
+
 
 class FileDropCertTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -148,6 +160,202 @@ class FileDropCertTests(unittest.TestCase):
         cert.ensure_endpoint_cert(self.cert, self.key, ["other.example.com"])
         self.assertNotEqual(self.cert.read_bytes(), first)
         self.assertIn("DNS:other.example.com", _san_text(self.cert))
+
+
+def test_bind_host_follows_listen_mode(self) -> None:
+        self.config.set("listen_mode", "localhost")
+        self.assertEqual(self.config.filedrop_config()["bind_host"], "127.0.0.1")
+        self.config.set("listen_mode", "lan")
+        self.assertEqual(self.config.filedrop_config()["bind_host"], "0.0.0.0")
+
+
+class FileDropEndpointTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self._endpoints: list[FileDropEndpoint] = []
+        self.inbox = self.tmp / "inbox"
+        self.inbox.mkdir()
+        self.tls = self.tmp / "tls"
+        self.tls.mkdir()
+        self.cert = self.tls / "cert.pem"
+        self.key = self.tls / "key.pem"
+        cert.make_endpoint_cert(self.cert, self.key, ["localhost", "127.0.0.1"])
+        self.ctx = ssl.create_default_context(cafile=str(self.cert))
+
+    def _start(self, **overrides) -> FileDropEndpoint:
+        cfg = {
+            "port": 0,
+            "bind_host": "127.0.0.1",
+            "target_dir": str(self.inbox),
+            "policy": "auto",
+            "token": "test-token",
+            "cert_path": str(self.cert),
+            "key_path": str(self.key),
+            "max_file": 1024 * 1024,
+            "max_total": 4 * 1024 * 1024,
+        }
+        cfg.update(overrides)
+        endpoint = FileDropEndpoint(cfg)
+        endpoint.start()
+        self._endpoints.append(endpoint)
+        return endpoint
+
+    def tearDown(self) -> None:
+        for endpoint in reversed(self._endpoints):
+            endpoint.stop()
+        self._tmp.cleanup()
+
+    def _request(self, endpoint, method, path, body=None, token="test-token", headers=None):
+        if not path.startswith("/"):
+            path = "/" + path
+        url = f"https://127.0.0.1:{endpoint.port}{path}"
+        extra_headers = dict(headers or {})
+        if isinstance(body, (dict, list)):
+            data = json.dumps(body).encode()
+            extra_headers.setdefault("Content-Type", "application/json")
+        elif isinstance(body, (bytes, bytearray)):
+            data = bytes(body)
+        else:
+            data = None
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Authorization", f"Bearer {token}")
+        for key, value in extra_headers.items():
+            req.add_header(key, value)
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=5) as resp:
+                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+        except urllib.error.HTTPError as exc:
+            try:
+                return (
+                    exc.code,
+                    {k.lower(): v for k, v in exc.headers.items()},
+                    exc.read(),
+                )
+            finally:
+                exc.close()
+
+    def _offer(self, endpoint, name, content, token="test-token"):
+        body = {
+            "files": [
+                {
+                    "name": name,
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "type": "application/octet-stream",
+                }
+            ]
+        }
+        return self._request(endpoint, "POST", "/offers", body, token=token)
+
+    def _upload(self, endpoint, url, content, offset=0):
+        return self._request(
+            endpoint,
+            "PATCH",
+            url,
+            body=content[offset:],
+            headers={"Tus-Resumable": "1.0.0", "Content-Type": "application/offset+octet-stream"},
+        )
+
+    def test_offer_accept_and_upload(self) -> None:
+        endpoint = self._start()
+        status, _, body = self._offer(endpoint, "hello.txt", b"hello file")
+        self.assertEqual(status, 200)
+        entry = json.loads(body)["files"][0]
+        self.assertEqual(entry["result"], "accept")
+        upload_url = entry["upload"]["url"]
+        head_status, head_headers, _ = self._request(
+            endpoint, "HEAD", upload_url, headers={"Tus-Resumable": "1.0.0"}
+        )
+        self.assertEqual(head_status, 200)
+        self.assertEqual(head_headers["upload-offset"], "0")
+        self.assertEqual(head_headers["upload-length"], str(len(b"hello file")))
+        patch_status, patch_headers, _ = self._upload(endpoint, upload_url, b"hello file")
+        self.assertEqual(patch_status, 204)
+        self.assertEqual(patch_headers["upload-offset"], str(len(b"hello file")))
+        self.assertEqual((self.inbox / "hello.txt").read_bytes(), b"hello file")
+
+    def test_wrong_token_rejected(self) -> None:
+        endpoint = self._start()
+        status, _, _ = self._offer(endpoint, "a.txt", b"a", token="wrong")
+        self.assertEqual(status, 401)
+
+    def test_duplicate_offer_is_known(self) -> None:
+        endpoint = self._start()
+        first = json.loads(self._offer(endpoint, "a.txt", b"same")[2])["files"][0]
+        self.assertEqual(first["result"], "accept")
+        self._upload(endpoint, first["upload"]["url"], b"same")
+        second = json.loads(self._offer(endpoint, "a-copy.txt", b"same")[2])["files"][0]
+        self.assertEqual(second["result"], "known")
+        self.assertTrue((self.inbox / "a.txt").is_file())
+        self.assertFalse((self.inbox / "a-copy.txt").exists())
+
+    def test_resume_after_interruption(self) -> None:
+        endpoint = self._start()
+        entry = json.loads(self._offer(endpoint, "resume.bin", b"0123456789")[2])["files"][0]
+        self._request(
+            endpoint,
+            "PATCH",
+            entry["upload"]["url"],
+            body=b"01234",
+            headers={"Tus-Resumable": "1.0.0"},
+        )
+        _, head_headers, _ = self._request(
+            endpoint, "HEAD", entry["upload"]["url"], headers={"Tus-Resumable": "1.0.0"}
+        )
+        self.assertEqual(head_headers["upload-offset"], "5")
+        self._upload(endpoint, entry["upload"]["url"], b"0123456789", offset=5)
+        self.assertEqual((self.inbox / "resume.bin").read_bytes(), b"0123456789")
+
+    def test_hash_mismatch_discards(self) -> None:
+        endpoint = self._start()
+        entry = json.loads(self._offer(endpoint, "bad.bin", b"12345")[2])["files"][0]
+        status, _, _ = self._upload(endpoint, entry["upload"]["url"], b"XXXXX")
+        self.assertEqual(status, 460)
+        self.assertEqual([p for p in self.inbox.iterdir() if p.is_file()], [])
+        self.assertEqual(list((self.inbox / ".filedrop-tmp").iterdir()), [])
+
+    def test_path_traversal_rejected(self) -> None:
+        endpoint = self._start()
+        status, _, body = self._offer(endpoint, "../evil.txt", b"evil")
+        self.assertEqual(status, 200)
+        entry = json.loads(body)["files"][0]
+        self.assertEqual(entry["result"], "reject")
+        self.assertFalse((self.tmp / "evil.txt").exists())
+
+    def test_collision_renamed(self) -> None:
+        endpoint = self._start()
+        (self.inbox / "hello.txt").write_text("old", encoding="utf-8")
+        entry = json.loads(self._offer(endpoint, "hello.txt", b"new")[2])["files"][0]
+        self._upload(endpoint, entry["upload"]["url"], b"new")
+        self.assertEqual((self.inbox / "hello.txt").read_text(encoding="utf-8"), "old")
+        renamed = [p for p in self.inbox.iterdir() if p.name.startswith("hello (") and p.suffix == ".txt"]
+        self.assertEqual(len(renamed), 1)
+        self.assertEqual(renamed[0].read_bytes(), b"new")
+
+    def test_unwritable_target_rejected(self) -> None:
+        blocker = self.tmp / "blocker"
+        blocker.write_text("x", encoding="utf-8")
+        endpoint = self._start(target_dir=str(blocker / "inbox"))
+        entry = json.loads(self._offer(endpoint, "x.txt", b"x")[2])["files"][0]
+        self.assertEqual(entry["result"], "reject")
+        self.assertIn("writable", entry["reason"].lower())
+
+    def test_file_size_cap(self) -> None:
+        endpoint = self._start(max_file=4)
+        entry = json.loads(self._offer(endpoint, "big.bin", b"12345")[2])["files"][0]
+        self.assertEqual(entry["result"], "reject")
+        self.assertIn("size", entry["reason"].lower())
+
+    def test_events_stream_opens(self) -> None:
+        endpoint = self._start()
+        req = urllib.request.Request(
+            f"https://127.0.0.1:{endpoint.port}/events", headers={"Authorization": "Bearer test-token"}
+        )
+        with urllib.request.urlopen(req, context=self.ctx, timeout=3) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers["Content-Type"])
+            self.assertTrue(resp.readline().startswith(b":"))
 
 
 if __name__ == "__main__":

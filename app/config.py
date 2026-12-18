@@ -235,6 +235,10 @@ class ConfigStore:
             "target_dir": str(raw.get("target_dir") or (Path.home() / "Downloads")),
             "policy": str(raw.get("policy", "auto")),
             "token": str(secrets.get("token", "")),
+            "bind_host": str(
+                raw.get("bind_host")
+                or ("127.0.0.1" if self.data.get("listen_mode") == "localhost" else "0.0.0.0")
+            ),
             "cert_path": str(self.tls_dir / "filedrop-cert.pem"),
             "key_path": str(self.tls_dir / "filedrop-key.pem"),
         }
