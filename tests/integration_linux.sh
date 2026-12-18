@@ -50,6 +50,9 @@ echo "PASS headless CLI start/stop + audit log"
 echo "==> Linux engine integration test (x0vncserver + vncviewer TLSVnc)"
 python3 tests/integration_engine.py
 
+echo "==> X11 clipboard round-trip test (x0vncserver + vncviewer + xclip)"
+python3 tests/integration_clipboard.py
+
 echo "==> System password integration test (TLSPlain + PAM as tester user)"
 id -u tester >/dev/null 2>&1 || useradd -m -s /bin/bash tester
 echo "tester:testpass123" | chpasswd

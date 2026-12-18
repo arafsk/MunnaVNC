@@ -7,7 +7,7 @@ RUN apt-get update -qq && apt-get install -y -qq \
     tigervnc-scraping-server tigervnc-viewer \
     xvfb xauth x11-utils x11-xserver-utils \
     openssl ca-certificates curl git file procps psmisc net-tools \
-    imagemagick xdotool librsvg2-bin desktop-file-utils \
+    imagemagick xdotool xclip openbox librsvg2-bin desktop-file-utils \
     libglib2.0-bin shared-mime-info \
     cmake g++ make pkg-config \
     libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxrandr-dev libxtst-dev \
