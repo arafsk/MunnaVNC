@@ -89,12 +89,15 @@ TigerVNC encrypts anyway, and hides the tunnel's control channel.
    - `TunnelConfig` dataclass: enabled, server_host, server_port (rathole
      control port, default 2333), public_port (default 5901), token
      (generated, 32 bytes urlsafe), transport (`noise` default | `tcp`),
-     noise local private key (generated), remote public key (from the
-     exported server config exchange), auto_start with server.
+     the *server's* Noise keypair (generated once: public key pinned
+     locally in the client config as `remote_public_key`; private key goes
+     to the VPS inside the exported `server.toml` as
+     `local_private_key`), auto_start with server.
    - `build_client_config()` / `build_server_config()`: emit the two TOML
      halves. Service name `freevnc`. `local_addr = 127.0.0.1:<vnc port>`,
-     `remote_addr`/`bind_addr` from settings. Server config contains only
-     the *public* key — the private key never leaves the app machine.
+     `remote_addr`/`bind_addr` from settings. The client config pins only
+     the server's public key; the private key exists only in the exported
+     server.toml and the local secret store (so it can be re-exported).
    - `build_systemd_unit()`: systemd service text for the VPS.
    - `TunnelProcess`: manage the rathole child (start/stop/status/last
      error, log tail), modeled on `ServerEngine` process handling, with
@@ -121,13 +124,15 @@ TigerVNC encrypts anyway, and hides the tunnel's control channel.
 
 ### Key exchange / first-run flow
 
-1. User enters VPS host + ports, clicks Generate. App creates token +
-   Noise keypair, writes its private key locally, stores the public key.
-2. User clicks Export VPS setup, copies `server.toml` + systemd unit to the
-   VPS, starts it (`systemctl start rathole`).
-3. User clicks Start Tunnel. Rathole client dials out; Noise NK handshake
-   authenticates the server via the pinned public key; token check passes;
-   status goes Connected.
+1. User enters VPS host + ports, clicks Generate. App creates the token and
+   the server's Noise keypair: the public key is stored locally (pinned by
+   the client config), the private key is stored in the local secret store.
+2. User clicks Export VPS setup and copies `server.toml` (which contains the
+   private key — paste it to the VPS over SSH, never over plain channels) +
+   systemd unit, starts it (`systemctl start rathole`).
+3. User clicks Start Tunnel. Rathole client dials out; the Noise NK
+   handshake authenticates the server because the client has pinned the
+   server's public key; the token check passes; status goes Connected.
 
 ### Status detection
 
