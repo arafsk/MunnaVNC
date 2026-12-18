@@ -69,6 +69,7 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - The test uses a second X display for the viewer so local and remote clipboards are different X servers, and starts `openbox` so the viewer window has focus (clipboard sync needs that focus headless). It round-trips multi-line Unicode text and cleans up the viewer/engine/Xvfb/port.
 - All existing integrations still pass: TLSVnc, long-password TLSPlain, PAM system auth plus wrong-password rejection, Wayland `w0vncserver`, and the headless CLI.
 - Test fixture note: without a window manager/focus on the viewer X display, the viewer does not reliably forward clipboard changes; `openbox` is required by the test.
+- Clean-container AppImage check: built `dist/FreeVNC-Server-x86_64.AppImage` (SHA-256 `709ec79a09cd311598b61249fd897c90423e3a667e6973a9a024e274930ee1dc`) and ran it headless in a fresh Debian bookworm container with only Xvfb/openbox/xclip/vncviewer. The bundled `x0vncserver` passed both directions (`PASS local clipboard -> remote desktop`, `PASS remote desktop -> local clipboard`), verifying the packaged engine rather than only the source tree.
 
 ## Historical verification (v0.1–v0.3)
 
