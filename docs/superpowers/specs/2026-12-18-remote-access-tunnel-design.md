@@ -1,7 +1,7 @@
 # Remote access via self-hosted rathole tunnel — design
 
 **Date:** 2026-12-18
-**Status:** proposed (awaiting approval)
+**Status:** approved (2026-12-18)
 **Scope:** v0.5 remote access milestone; X11 and Wayland both (tunnel is display-agnostic)
 
 ## Intent
