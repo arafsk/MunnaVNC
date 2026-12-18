@@ -81,10 +81,15 @@ Replace the Coming Soon card for `clipboard_sync` with a live card:
   has clipboard sync enabled (TigerVNC Viewer, Remmina, RealVNC).
 - X11: engine line (`x0vncserver`), a short test recipe, and a `Copy test
   text` button. The button copies a unique string (includes the process ID) to
-  the local clipboard and shows a toast: "Paste it into your VNC client to
-  verify." It does not claim to know whether the paste succeeded.
+  the local clipboard and shows a toast: "Test text copied to the local
+  clipboard. Paste it into your VNC client." It does not claim to know whether
+  the paste succeeded.
 - Wayland: no test button; explain that the bundled `w0vncserver` 1.16.2 has
   no clipboard support and that an engine upgrade is required.
+- No X11 session (or unsupported Wayland build): `Unavailable (no X11)` with
+  the detection message and no test button. A Wayland session without
+  `w0vncserver` shows `Unavailable (Wayland)` and says the engine is missing,
+  rather than blaming the clipboard protocol.
 - Limits line: text only (no images/files), about 256 KiB per update, client
   clipboard sync must be enabled. Some clients have their own clipboard
   settings.
@@ -92,8 +97,10 @@ Replace the Coming Soon card for `clipboard_sync` with a live card:
 ### Dashboard
 
 The capabilities list keeps its status badge logic. For `clipboard_sync`
-specifically: `Active (X11)` on X11, `Unavailable (Wayland)` on Wayland, with
-no Coming Soon button. Other features keep their current behavior.
+specifically: `Active (X11)` on X11, `Unavailable (Wayland)` on Wayland (also
+when `w0vncserver` is missing/unsupported), and `Unavailable (no X11)` when no
+X11 session is available, with no Coming Soon button. Other features keep
+their current behavior.
 
 ### Feature registry
 
@@ -111,8 +118,8 @@ is the single source used by the Dashboard and docs.
   "clipboard basics / controls remain Coming Soon" line.
 - `docs/ROADMAP.md`: move clipboard sync out of the v0.6 viewer-features list;
   note X11 clipboard as shipped and Wayland as blocked on the newer engine.
-- `AGENTS.md`: record the X11/Wayland engine facts and the text-only/256 KiB
-  limits so the next change does not re-advertise Wayland clipboard.
+- `AGENTS.md` was intentionally not modified (protected agent-instruction
+  file); the X11/Wayland facts and limits are recorded here and in the README.
 - `docs/TESTING_REPORT.md`: add the new integration result after it runs.
 
 ## Files

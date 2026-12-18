@@ -62,11 +62,13 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 ### 10. X11 clipboard round-trip (clipboard pass)
 
 - Command: `REBUILD=1 ./scripts/test_linux.sh` in the Docker tester image (compiled TigerVNC 1.16.2 engines, viewer 1.12.0, Xvfb `:99` plus a second Xvfb for the viewer, `openbox`, `xclip`).
-- Result: 54 core tests OK; 9 UI smoke tests OK, including `test_clipboard_card_and_copy_test` and `test_clipboard_card_wayland_unavailable`; the new `tests/integration_clipboard.py` passed both directions:
+- Result: 54 core tests OK; 12 UI smoke tests OK, including `test_clipboard_card_and_copy_test`, `test_clipboard_card_wayland_unavailable`, `test_clipboard_card_no_x11_session`, `test_clipboard_card_wayland_unsupported`, and `test_dashboard_clipboard_badge_states`; the new `tests/integration_clipboard.py` passed both directions:
+  - `PASS clipboard sync ready`
   - `PASS local clipboard -> remote desktop`
   - `PASS remote desktop -> local clipboard`
   - `PASS server stop releases port`
-- The test uses a second X display for the viewer so local and remote clipboards are different X servers, and starts `openbox` so the viewer window has focus (clipboard sync needs that focus headless). It round-trips multi-line Unicode text and cleans up the viewer/engine/Xvfb/port.
+- The test starts private Xvfb displays (`:90`-`:99` desktop, `:100`-`:110` viewer) instead of inheriting the harness display, sets `DISPLAY`/`XDG_SESSION_TYPE=x11` for the engine, and uses a sentinel round-trip to prove clipboard sync before the real assertions. It compares exact text (no newline normalization), round-trips multi-line Unicode, and checks the port with a connect probe (so TIME_WAIT is not a false positive). It inherits `FREEVNC_BUNDLED` from the harness rather than forcing it, because the bundled engine rejects `-fg` while the system wrapper requires it.
+- The viewer display runs `openbox` so the viewer window has focus (clipboard sync needs that focus headless). The test cleans up the viewer/engine/both Xvfb displays/WM and prints viewer and engine log tails on failure; a forced `xclip` failure exits 1 with no display/port leaks.
 - All existing integrations still pass: TLSVnc, long-password TLSPlain, PAM system auth plus wrong-password rejection, Wayland `w0vncserver`, and the headless CLI.
 - Test fixture note: without a window manager/focus on the viewer X display, the viewer does not reliably forward clipboard changes; `openbox` is required by the test.
 - Clean-container AppImage check: built `dist/FreeVNC-Server-x86_64.AppImage` (SHA-256 `709ec79a09cd311598b61249fd897c90423e3a667e6973a9a024e274930ee1dc`) and ran it headless in a fresh Debian bookworm container with only Xvfb/openbox/xclip/vncviewer. The bundled `x0vncserver` passed both directions (`PASS local clipboard -> remote desktop`, `PASS remote desktop -> local clipboard`), verifying the packaged engine rather than only the source tree.

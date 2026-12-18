@@ -69,10 +69,10 @@
   - Annotation (Coming Soon)
   - Screen recording (Coming Soon)
   - Remote printing (Coming Soon)
-  - Clipboard sync (Active on X11 — live status card + Copy test text; Wayland unavailable with the bundled 1.16.2 w0vncserver)
+  - Clipboard sync (Active on X11 — live status card + Copy test text; Unavailable (Wayland) on Wayland, including a missing w0vncserver; Unavailable (no X11) when no X11 session is available)
   - On-Demand Assist (Coming Soon)
 - Each card has description and a button that opens the Coming Soon dialog, except the active Clipboard sync card, which shows status and a local test action.
-- Clipboard sync is text-only (no images/files), caps updates at about 256 KiB, and requires the client to have clipboard sync enabled. The bundled `w0vncserver` 1.16.2 has no clipboard support, so the card shows `Unavailable (Wayland)` and no test button on Wayland.
+- Clipboard sync is text-only (no images/files), caps updates at about 256 KiB, and requires the client to have clipboard sync enabled. The bundled `w0vncserver` 1.16.2 has no clipboard support, so the card shows `Unavailable (Wayland)` and no test button on Wayland (or when `w0vncserver` is missing/unsupported), and `Unavailable (no X11)` when no X11 session is available; the latter two include the detection message and explain the missing engine rather than blaming clipboard.
 
 ### Logs
 - Server log card: monospace text view with recent log lines; Refresh, Clear Log, Copy Log; path shown.

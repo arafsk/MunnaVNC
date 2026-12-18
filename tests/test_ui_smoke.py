@@ -128,6 +128,23 @@ class TestUiSmoke(unittest.TestCase):
         while Gtk.events_pending():
             Gtk.main_iteration_do(False)
 
+    def _window_with_session(self, session):
+        from app.ui.app_window import MainWindow
+
+        with unittest.mock.patch(
+            "app.ui.app_window.detect_session", return_value=session
+        ):
+            window = MainWindow(self.config, self.engine, auto_refresh=False)
+            window.show_all()
+            self._pump()
+        return window
+
+    def _build_clipboard_card_for(self, session):
+        with unittest.mock.patch(
+            "app.ui.app_window.detect_session", return_value=session
+        ):
+            return self.window._build_clipboard_card()
+
     def test_all_pages_build_and_switch(self):
         from app.ui.app_window import PAGE_DEFS
 
@@ -136,6 +153,10 @@ class TestUiSmoke(unittest.TestCase):
             self._pump()
             self.assertEqual(self.window.stack.get_visible_child_name(), key)
             self.assertTrue(self.window.page_title_label.get_text())
+            if key == "sessions":
+                self.assertIsNotNone(
+                    self.window._dynamic.get("clipboard_status_label")
+                )
 
     def test_start_stop_buttons_call_engine(self):
         self.window.start_server()
@@ -153,19 +174,24 @@ class TestUiSmoke(unittest.TestCase):
         # If dialog.run returned, the flow completed without exception.
 
     def test_clipboard_card_and_copy_test(self):
-        from app.engine import detect_session
+        from app.engine import SessionInfo
 
-        self.window.show_page("sessions")
-        self._pump()
-        status = self.window._dynamic.get("clipboard_status_label")
-        self.assertIsNotNone(status)
-        button = self.window._dynamic.get("clipboard_test_button")
-        session = detect_session()
-        if session.session_type == "x11" and session.supported:
-            self.assertIn("Active", status.get_text())
+        fake_session = SessionInfo("x11", ":99", True, "X11 display :99 detected.")
+        window = self._window_with_session(fake_session)
+        try:
+            window.show_page("sessions")
+            self._pump()
+            badge = window._dynamic["clipboard_badge_label"]
+            self.assertIn("Active (X11)", badge.get_text())
+            button = window._dynamic["clipboard_test_button"]
             self.assertIsNotNone(button)
+
             button.clicked()
             self._pump()
+            toast = window.toast_label.get_text()
+            self.assertIn("local clipboard", toast)
+            self.assertNotIn("remote", toast.lower())
+
             clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
             deadline = time.time() + 3
             text = None
@@ -179,22 +205,88 @@ class TestUiSmoke(unittest.TestCase):
             if text is None:
                 self.fail("clipboard did not return text")
             self.assertTrue(text.startswith("MunnaVNC clipboard test"))
-        else:
-            self.assertIn("Not available", status.get_text())
-            self.assertIsNone(button)
+        finally:
+            window.destroy()
 
     def test_clipboard_card_wayland_unavailable(self):
         from app.engine import SessionInfo
 
         fake_session = SessionInfo("wayland", "wayland-0", True, "Wayland session detected.")
-        with unittest.mock.patch(
-            "app.ui.app_window.detect_session", return_value=fake_session
-        ):
-            card = self.window._build_clipboard_card()
-            self.assertIsNotNone(card)
-            status = self.window._dynamic["clipboard_status_label"]
-            self.assertIn("Not available", status.get_text())
-            self.assertIsNone(self.window._dynamic["clipboard_test_button"])
+        self._build_clipboard_card_for(fake_session)
+        badge = self.window._dynamic["clipboard_badge_label"]
+        self.assertIn("Unavailable (Wayland)", badge.get_text())
+        status = self.window._dynamic["clipboard_status_label"]
+        self.assertIn("no clipboard support", status.get_text())
+        self.assertIsNone(self.window._dynamic["clipboard_test_button"])
+
+    def test_clipboard_card_no_x11_session(self):
+        from app.engine import SessionInfo
+
+        fake_session = SessionInfo(
+            "none",
+            "",
+            False,
+            "No X11 display found. Start FreeVNC inside a graphical X11 session.",
+        )
+        self._build_clipboard_card_for(fake_session)
+        badge = self.window._dynamic["clipboard_badge_label"]
+        self.assertIn("Unavailable (no X11)", badge.get_text())
+        status = self.window._dynamic["clipboard_status_label"]
+        self.assertIn("No X11 display found", status.get_text())
+        self.assertIsNone(self.window._dynamic["clipboard_test_button"])
+
+    def test_clipboard_card_wayland_unsupported(self):
+        from app.engine import SessionInfo
+
+        fake_session = SessionInfo(
+            "wayland",
+            "wayland-0",
+            False,
+            "Wayland session detected, but w0vncserver is not available.",
+        )
+        self._build_clipboard_card_for(fake_session)
+        badge = self.window._dynamic["clipboard_badge_label"]
+        self.assertIn("Unavailable (Wayland)", badge.get_text())
+        status = self.window._dynamic["clipboard_status_label"]
+        self.assertIn("w0vncserver is not available", status.get_text())
+        self.assertIsNone(self.window._dynamic["clipboard_test_button"])
+
+    def test_dashboard_clipboard_badge_states(self):
+        from app.engine import SessionInfo
+
+        cases = [
+            (SessionInfo("x11", ":99", True, "X11 display :99 detected."), "Active (X11)"),
+            (
+                SessionInfo("wayland", "wayland-0", True, "Wayland session detected."),
+                "Unavailable (Wayland)",
+            ),
+            (
+                SessionInfo(
+                    "wayland",
+                    "wayland-0",
+                    False,
+                    "Wayland session detected, but w0vncserver is not available.",
+                ),
+                "Unavailable (Wayland)",
+            ),
+            (
+                SessionInfo(
+                    "none",
+                    "",
+                    False,
+                    "No X11 display found. Start FreeVNC inside a graphical X11 session.",
+                ),
+                "Unavailable (no X11)",
+            ),
+        ]
+        for session, expected in cases:
+            window = self._window_with_session(session)
+            try:
+                badge = window._dynamic.get("dash_clipboard_badge")
+                self.assertIsNotNone(badge)
+                self.assertIn(expected, badge.get_text())
+            finally:
+                window.destroy()
 
     def test_auth_toggle_switches_config(self):
         with unittest.mock.patch("app.ui.app_window.detect_pam_service", return_value="tigervnc"):

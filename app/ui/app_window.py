@@ -59,6 +59,63 @@ PAGE_DEFS = [
 ]
 
 
+def clipboard_state(session) -> dict[str, object]:
+    """Describe clipboard support for a detected display session.
+
+    Returns badge, status, engine, how-to text, and whether a test button exists.
+    Only a supported X11 session is active; Wayland (supported or not) and the
+    absence of an X11 session are explicitly distinguished.
+    """
+    if session.session_type == "x11" and session.supported:
+        return {
+            "badge": "Active (X11)",
+            "status": (
+                "Active — the local X clipboard is shared with connected VNC clients. "
+                "Copy text here and paste it in your VNC client, or copy text in the "
+                "VNC session and paste it here."
+            ),
+            "engine": "Engine: x0vncserver (TigerVNC X11 server).",
+            "howto": (
+                "How to test: click Copy test text, then paste it into your VNC client. "
+                "To test the other direction, copy text inside the VNC session and paste it here."
+            ),
+            "test_button": True,
+        }
+    if session.session_type == "wayland":
+        if session.supported:
+            return {
+                "badge": "Unavailable (Wayland)",
+                "status": (
+                    "Not available — the bundled w0vncserver 1.16.2 has no clipboard "
+                    "support. Clipboard stays unavailable until the engine is replaced "
+                    "with a build that supports w0vncserver clipboard."
+                ),
+                "engine": "Engine: w0vncserver (TigerVNC Wayland server).",
+                "howto": (
+                    "No test action is available on Wayland with this engine build. "
+                    "Clipboard support requires a newer w0vncserver."
+                ),
+                "test_button": False,
+            }
+        return {
+            "badge": "Unavailable (Wayland)",
+            "status": f"Not available — {session.message}",
+            "engine": "Engine: w0vncserver (not available).",
+            "howto": (
+                "Wayland is detected, but w0vncserver is not available. Use a TigerVNC "
+                "build that provides w0vncserver before expecting clipboard support."
+            ),
+            "test_button": False,
+        }
+    return {
+        "badge": "Unavailable (no X11)",
+        "status": f"Not available — {session.message or 'No X11 session is available.'}",
+        "engine": "Engine: — (no X11 session).",
+        "howto": "Start the app in an X11 session to use clipboard sync.",
+        "test_button": False,
+    }
+
+
 class MainWindow(Gtk.Window):
     def __init__(
         self,
@@ -379,12 +436,14 @@ class MainWindow(Gtk.Window):
             row.pack_start(text_box, True, True, 0)
             if feature.id == "clipboard_sync":
                 session = detect_session()
-                if session.session_type == "x11" and session.supported:
-                    row.pack_end(make_badge("Active (X11)", "success"), False, False, 0)
-                else:
-                    row.pack_end(
-                        make_badge("Unavailable (Wayland)", "warning"), False, False, 0
-                    )
+                state = clipboard_state(session)
+                badge_text = str(state["badge"])
+                badge = make_badge(
+                    badge_text,
+                    "success" if badge_text == "Active (X11)" else "warning",
+                )
+                self._dynamic["dash_clipboard_badge"] = badge
+                row.pack_end(badge, False, False, 0)
                 cap_card.pack_start(row, False, False, 0)
                 cap_card.pack_start(
                     Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0
@@ -734,53 +793,37 @@ class MainWindow(Gtk.Window):
         if feature is None:
             return self._build_coming_soon_card("clipboard_sync")
         session = detect_session()
-        x11 = session.session_type == "x11" and session.supported
+        state = clipboard_state(session)
+        badge_text = str(state["badge"])
         card = make_card(f"{feature.icon}  {feature.title}", feature.description, css="card")
 
         badge_row = make_row(8)
-        if x11:
-            badge_row.pack_start(make_badge("Active (X11)", "success"), False, False, 0)
-        else:
-            badge_row.pack_start(
-                make_badge("Unavailable (Wayland)", "warning"), False, False, 0
-            )
+        badge = make_badge(
+            badge_text,
+            "success" if badge_text == "Active (X11)" else "warning",
+        )
+        self._dynamic["clipboard_badge_label"] = badge
+        badge_row.pack_start(badge, False, False, 0)
         card.pack_start(badge_row, False, False, 0)
 
-        if x11:
-            status = (
-                "Active — the local X clipboard is shared with connected VNC clients. "
-                "Copy text here and paste it in your VNC client, or copy text in the "
-                "VNC session and paste it here."
-            )
-            engine = "Engine: x0vncserver (TigerVNC X11 server)."
+        self._dynamic["clipboard_status_label"] = make_label(
+            str(state["status"]), "body", wrap=True
+        )
+        card.pack_start(self._dynamic["clipboard_status_label"], False, False, 0)
+        self._dynamic["clipboard_engine_label"] = make_label(
+            str(state["engine"]), "muted", wrap=True
+        )
+        card.pack_start(self._dynamic["clipboard_engine_label"], False, False, 0)
+
+        if state["test_button"]:
             self._dynamic["clipboard_test_button"] = make_button(
                 "Copy test text", "primary", self.copy_clipboard_test_text
             )
             card.pack_start(self._dynamic["clipboard_test_button"], False, False, 0)
         else:
-            status = (
-                "Not available — the bundled w0vncserver 1.16.2 has no clipboard support. "
-                "Clipboard stays unavailable until the engine is replaced with a build "
-                "that supports w0vncserver clipboard."
-            )
-            engine = "Engine: w0vncserver (TigerVNC Wayland server)."
             self._dynamic["clipboard_test_button"] = None
-        self._dynamic["clipboard_status_label"] = make_label(status, "body", wrap=True)
-        card.pack_start(self._dynamic["clipboard_status_label"], False, False, 0)
-        self._dynamic["clipboard_engine_label"] = make_label(engine, "muted", wrap=True)
-        card.pack_start(self._dynamic["clipboard_engine_label"], False, False, 0)
 
-        if x11:
-            howto = (
-                "How to test: click Copy test text, then paste it into your VNC client. "
-                "To test the other direction, copy text inside the VNC session and paste it here."
-            )
-        else:
-            howto = (
-                "No test action is available on Wayland with this engine build. "
-                "Clipboard support requires a newer w0vncserver."
-            )
-        card.pack_start(make_label(howto, "muted", wrap=True), False, False, 0)
+        card.pack_start(make_label(str(state["howto"]), "muted", wrap=True), False, False, 0)
         card.pack_start(
             make_label(
                 "Limits: text only (no images/files), about 256 KiB per update, "
