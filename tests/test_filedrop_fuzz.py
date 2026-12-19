@@ -314,6 +314,50 @@ class FuzzEndpointTests(unittest.TestCase):
         endpoint.stop()
         self.assertEqual(list((self.inbox / ".filedrop-tmp").iterdir()), [])
 
+    def test_head_offset_and_completed_404(self) -> None:
+        endpoint = self._start()
+        content = b"0123456789"
+        result = json.loads(self._offer(endpoint, "head.bin", content)[2])["files"][0]
+        self.assertEqual(result["result"], "accept")
+        url = result["upload"]["url"]
+
+        status, headers, _ = self._request(
+            endpoint, "HEAD", url, headers={"Tus-Resumable": "1.0.0"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("tus-resumable"), "1.0.0")
+        self.assertEqual(headers.get("upload-offset"), "0")
+        self.assertEqual(headers.get("upload-length"), str(len(content)))
+
+        self.assertEqual(self._patch(endpoint, url, content[:4])[0], 204)
+        status, headers, _ = self._request(
+            endpoint, "HEAD", url, headers={"Tus-Resumable": "1.0.0"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("upload-offset"), "4")
+
+        self.assertEqual(self._patch(endpoint, url, content[4:])[0], 204)
+        # Completed uploads are removed and answer 404 to both HEAD and PATCH,
+        # matching the documented TUS behavior for this endpoint.
+        self.assertEqual(
+            self._request(endpoint, "HEAD", url, headers={"Tus-Resumable": "1.0.0"})[0],
+            404,
+        )
+        self.assertEqual(self._patch(endpoint, url, b"x")[0], 404)
+        self._assert_fs(endpoint)
+
+    def test_offer_count_cap(self) -> None:
+        endpoint = self._start(max_file=1024, max_total=10**9)
+        files = [
+            {"name": f"f{index}.bin", "size": 1, "sha256": _sha(b"x")}
+            for index in range(1001)
+        ]
+        status, _, body = self._request(endpoint, "POST", "/offers", {"files": files})
+        self.assertEqual(status, 413)
+        self.assertEqual(json.loads(body)["error"], "too many files")
+        tmp_dir = self.inbox / ".filedrop-tmp"
+        self.assertEqual(list(tmp_dir.iterdir()) if tmp_dir.exists() else [], [])
+
     def test_fuzz_malformed_http(self) -> None:
         endpoint = self._start()
         offer = json.loads(self._offer(endpoint, "patch.bin", b"0123456789")[2])["files"][0]
@@ -528,6 +572,32 @@ class FuzzStoreTests(unittest.TestCase):
         self.assertFalse(dangling.is_symlink())
         self.assertEqual(dangling.read_bytes(), b"new2")
         self.assertFalse(missing.exists())
+
+    def test_total_recomputed_on_reload(self) -> None:
+        store = self._store(max_file=1024, max_total=300)
+        for index in range(3):
+            content = f"content-{index}".encode().ljust(100, b"-")
+            upload, reason = store.create(f"r{index}.bin", len(content), _sha(content))
+            self.assertIsNotNone(upload)
+            upload, offset, error = store.append(upload.id, content)
+            self.assertIsNone(error)
+            self.assertTrue(upload.completed)
+        self.assertEqual(store.total_bytes, 300)
+
+        # A new store/process must recompute the completed total from the index,
+        # otherwise max_total could be bypassed after a restart.
+        reloaded = self._store(max_file=1024, max_total=300)
+        self.assertEqual(reloaded.total_bytes, 300)
+        upload, reason = reloaded.create("overflow.bin", 100, _sha(b"overflow"))
+        self.assertIsNone(upload)
+        self.assertIsNotNone(reason)
+        self.assertIn("limit", reason.lower())
+
+        reloaded_larger = self._store(max_file=1024, max_total=400)
+        self.assertEqual(reloaded_larger.total_bytes, 300)
+        upload, reason = reloaded_larger.create("fits.bin", 100, _sha(b"fits"))
+        self.assertIsNotNone(upload)
+        reloaded_larger.abort_all()
 
     def test_max_total_pending(self) -> None:
         store = self._store(max_file=1024, max_total=300)

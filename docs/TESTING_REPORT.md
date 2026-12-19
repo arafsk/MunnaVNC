@@ -179,16 +179,17 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Commands: `python3 -m unittest tests.test_filedrop tests.test_filedrop_fuzz -v`
   (wired into `tests/integration_linux.sh` after the UI smoke); full suite
   `REBUILD=1 ./scripts/test_linux.sh`.
-- Result: 25 file-drop unit tests OK + 9 fuzz tests OK (34 total; the fuzz campaign is
-  ~5s). The final full-suite run reports `Ran 34 tests ... OK` in that block and
-  `SUITE_EXIT=0` / `==> All Linux tests passed` (`/tmp/full-suite-fuzz9.log`); the
-  earlier `REBUILD=1` run had 33 tests (25+8, before the symlink case was added) and
+- Result: 25 file-drop unit tests OK + 12 fuzz tests OK (37 total; the fuzz campaign is
+  ~6s). The final full-suite run reports `Ran 37 tests ... OK` in that block and
+  `SUITE_EXIT=0` / `==> All Linux tests passed` (`/tmp/full-suite-fuzz12.log`); earlier
+  runs had 34 (25+9) and 33 (25+8) before the HEAD/reload/count cases were added and
   also exited 0.
 - Harness: seeded `0xF00D`; 100-iteration offer/upload campaign with mutations
   (names/sizes/hashes/JSON types/links), malformed HTTP (invalid/absurd Content-Length,
   non-dict JSON, methods/traversal IDs), filename/path hardening, pending max_total,
-  0600/0700 modes, orphan temp cleanup, symlink final names, concurrent HTTP/store
-  uploads, and store-operation fuzz. `FILEDROP_FUZZ_ITERATIONS` scales the campaign.
+  0600/0700 modes, orphan temp cleanup, symlink final names, HEAD offsets/completed 404,
+  reload total recompute, the 1000-offer count cap, concurrent HTTP/store uploads, and
+  store-operation fuzz. `FILEDROP_FUZZ_ITERATIONS` scales the campaign.
 - Findings fixed in `app/filedrop/tus.py` / `endpoint.py`:
   - pending uploads count against max_total; the index total is recomputed on load;
   - invalid/absurd Content-Length and non-dict JSON return 400/411/413 instead of

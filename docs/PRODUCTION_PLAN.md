@@ -131,8 +131,9 @@ not required for a production release of the current feature set.
 - **PROD-13 — Fuzz/robustness and hardening audit** (P0, 3–5 d, in progress).
   File-drop offer/TUS/store fuzzing is implemented: a seeded deterministic harness
   (`tests/test_filedrop_fuzz.py`, 100-iteration offer/upload campaign plus malformed HTTP,
-  filename/symlink, pending max_total, 0600/0700 modes, orphan cleanup, concurrency, and
-  store-operation fuzz), wired into `tests/integration_linux.sh`. Findings remediated:
+  filename/symlink, pending max_total, 0600/0700 modes, orphan cleanup, concurrency, HEAD
+  offsets/completed 404, reload totals, the offer count cap, and store-operation fuzz),
+  wired into `tests/integration_linux.sh`. Findings remediated:
   pending uploads count against max_total (and the index total is recomputed on load),
   malformed/absurd Content-Length and non-dict JSON return 400/411/413 instead of 500/hang,
   unsafe names/oversized files are rejected, temps are 0600 in a 0700 directory with 0600
