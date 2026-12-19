@@ -395,6 +395,8 @@ def _collect_texts(widget) -> list[str]:
     texts: list[str] = []
     if widget is None:
         return texts
+    if isinstance(widget, Gtk.Label):
+        texts.append(widget.get_text())
     if isinstance(widget, Gtk.TextView):
         buffer = widget.get_buffer()
         texts.append(buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False))
@@ -567,6 +569,202 @@ class TestTunnelUi(unittest.TestCase):
         button.clicked()
         self._pump()
         self.assertEqual(self.window.stack.get_visible_child_name(), "connection")
+
+
+class FakeFileDrop:
+    """Stand-in for FileDropController in UI tests."""
+
+    def __init__(self, fail_with=None, received=None):
+        self.running = False
+        self.last_error = None
+        self.started = 0
+        self.stopped = 0
+        self.received = list(received or [])
+        self.last_cfg = None
+        self._fail_with = fail_with
+
+    def start(self, cfg):
+        self.started += 1
+        self.last_cfg = cfg
+        if self._fail_with:
+            self.last_error = self._fail_with
+            return False
+        self.running = True
+        self.last_error = None
+        return True
+
+    def stop(self):
+        self.stopped += 1
+        self.running = False
+
+    @property
+    def port(self):
+        return int(self.last_cfg["port"]) if self.last_cfg else 0
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "GTK/PyGObject not available")
+class TestFileDropUi(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.bin_dir = self.tmp / "bin"
+        self.bin_dir.mkdir()
+        fake = self.bin_dir / "vncpasswd"
+        fake.write_text("#!/bin/sh\nprintf '12345678'")
+        fake.chmod(0o755)
+        self._old_env = {}
+        for key, val in {
+            "FREEVNC_CONFIG_DIR": str(self.tmp / "cfg"),
+            "FREEVNC_BIN_DIR": str(self.bin_dir),
+            "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
+            "HOME": str(self.tmp),
+            "DBUS_SESSION_BUS_ADDRESS": None,
+            "FREEVNC_BUNDLED": None,
+        }.items():
+            self._old_env[key] = os.environ.get(key)
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        from app.config import ConfigStore
+        from app.ui.app_window import MainWindow
+
+        self.config = ConfigStore(Path(self.tmp / "cfg"))
+        self.engine = FakeEngine(self.config)
+        self.window = MainWindow(self.config, self.engine, auto_refresh=False)
+        self.window.show_all()
+        self.window.refresh()
+        self._pump()
+
+    def tearDown(self):
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+        for key, val in self._old_env.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        self._tmp.cleanup()
+
+    def _pump(self):
+        from gi.repository import Gtk
+
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+
+    def _save_filedrop_config(self, **overrides):
+        cfg = {
+            "enabled": True,
+            "port": 5902,
+            "target_dir": str(self.tmp / "inbox"),
+            "policy": "auto",
+            "token": "fd-token-123",
+        }
+        cfg.update(overrides)
+        self.config.save_filedrop(cfg)
+        return cfg
+
+    def _install_fake_filedrop(self, fail_with=None, received=None):
+        fake = FakeFileDrop(fail_with=fail_with, received=received or [])
+        self.window.filedrop_proc = fake  # type: ignore[assignment]
+        return fake
+
+    def _open_connection(self):
+        self.window.show_page("connection")
+        self._pump()
+
+    def test_filedrop_card_shows_endpoint_token_folder_and_notice(self):
+        self._save_filedrop_config()
+        self._open_connection()
+        texts = "\n".join(_collect_texts(self.window.stack.get_visible_child()))
+        self.assertIn("https://127.0.0.1:5902/", texts)
+        self.assertIn("fd-token-123", texts)
+        self.assertEqual(
+            self.window.fd_target_entry.get_text(),
+            str(self.tmp / "inbox"),
+        )
+        self.assertIn("draft-compatible viewer", texts)
+        self.assertIn("do not support it", texts)
+
+    def test_filedrop_start_stop_updates_status(self):
+        self._save_filedrop_config()
+        fake = self._install_fake_filedrop()
+        self._open_connection()
+        self.window._dynamic["fd_start_btn"].clicked()
+        self._pump()
+        self.assertEqual(fake.started, 1)
+        self.assertTrue(fake.running)
+        self.assertIn("Running", self.window._dynamic["fd_status_badge"].get_text())
+        self.assertIn("Listening on", self.window._dynamic["fd_status_label"].get_text())
+        self.window._dynamic["fd_stop_btn"].clicked()
+        self._pump()
+        self.assertEqual(fake.stopped, 1)
+        self.assertFalse(fake.running)
+        self.assertIn("Stopped", self.window._dynamic["fd_status_badge"].get_text())
+
+    def test_filedrop_received_files_listed(self):
+        self._save_filedrop_config()
+        self._install_fake_filedrop(
+            received=[
+                {
+                    "name": "report.txt",
+                    "size": 5,
+                    "sha256": "a" * 64,
+                    "path": str(self.tmp / "inbox" / "report.txt"),
+                }
+            ]
+        )
+        self._open_connection()
+        texts = "\n".join(_collect_texts(self.window))
+        self.assertIn("report.txt", texts)
+        self.assertIn("5 bytes", texts)
+
+    def test_filedrop_start_error_shows_last_error(self):
+        self._save_filedrop_config()
+        self._install_fake_filedrop(fail_with="port already in use")
+        self._open_connection()
+        from unittest import mock
+
+        with mock.patch("app.ui.app_window.show_error_dialog"):
+            self.assertFalse(self.window.start_filedrop())
+        self._pump()
+        self.assertIn("Error", self.window._dynamic["fd_status_badge"].get_text())
+        self.assertIn(
+            "port already in use", self.window._dynamic["fd_status_label"].get_text()
+        )
+
+    def test_start_server_auto_starts_and_stops_filedrop(self):
+        self._save_filedrop_config()
+        fake = self._install_fake_filedrop()
+        self.assertTrue(self.window.start_server())
+        self._pump()
+        self.assertEqual(fake.started, 1)
+        self.assertTrue(fake.running)
+        self.window.stop_server()
+        self._pump()
+        self.assertEqual(fake.stopped, 1)
+        self.assertFalse(fake.running)
+
+    def test_start_server_skips_filedrop_when_disabled(self):
+        self._save_filedrop_config(enabled=False)
+        fake = self._install_fake_filedrop()
+        self.assertTrue(self.window.start_server())
+        self._pump()
+        self.assertEqual(fake.started, 0)
+
+    def test_filedrop_toggle_persists_enabled_and_token(self):
+        self._save_filedrop_config(enabled=False, token="")
+        self._open_connection()
+        self.window._dynamic["fd_toggle"].set_active(True)
+        self._pump()
+        cfg = self.config.filedrop_config()
+        self.assertTrue(cfg["enabled"])
+        self.assertTrue(cfg["token"])
+        self.window._dynamic["fd_toggle"].set_active(False)
+        self._pump()
+        self.assertFalse(self.config.filedrop_config()["enabled"])
 
 
 if __name__ == "__main__":

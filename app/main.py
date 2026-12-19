@@ -7,8 +7,10 @@ import os
 import signal
 import sys
 import time
+from pathlib import Path
 
 from . import APP_NAME, __version__, audit, tunnel as tunnel_mod
+from .filedrop import endpoint as filedrop_mod
 from .auth import AuthError
 from .config import ConfigStore
 from .engine import EngineError, ServerEngine, detect_session
@@ -86,6 +88,33 @@ def _start_headless_tunnel(config: ConfigStore) -> tunnel_mod.TunnelProcess | No
     return proc
 
 
+def _start_headless_filedrop(config: ConfigStore) -> filedrop_mod.FileDropController | None:
+    """Start the file-drop endpoint when enabled; return its controller (or None)."""
+    cfg = config.filedrop_config()
+    if not cfg["enabled"]:
+        return None
+    target = Path(cfg["target_dir"]).expanduser()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"File drop error: cannot create target directory {target}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    controller = filedrop_mod.FileDropController()
+    if not controller.start(cfg):
+        print(f"File drop error: {controller.last_error}", file=sys.stderr, flush=True)
+        return None
+    print(
+        f"File drop: listening on https://127.0.0.1:{cfg['port']}/ "
+        f"(target: {cfg['target_dir']}, policy={cfg['policy']})",
+        flush=True,
+    )
+    return controller
+
+
 def run_headless(config: ConfigStore, engine: ServerEngine | None = None) -> int:
     """Run the VNC engine without GTK until SIGINT/SIGTERM (or process exit)."""
     engine = engine or ServerEngine(config)
@@ -110,6 +139,7 @@ def run_headless(config: ConfigStore, engine: ServerEngine | None = None) -> int
     print(f"Config directory: {config.dir}", flush=True)
 
     tunnel_proc = _start_headless_tunnel(config)
+    filedrop_proc = _start_headless_filedrop(config)
 
     stop = False
 
@@ -141,6 +171,8 @@ def run_headless(config: ConfigStore, engine: ServerEngine | None = None) -> int
         engine.stop()
         if tunnel_proc is not None:
             tunnel_proc.stop()
+        if filedrop_proc is not None:
+            filedrop_proc.stop()
     return code
 
 

@@ -726,6 +726,61 @@ class HeadlessTunnelTests(unittest.TestCase):
         with mock.patch.object(tunnel_mod, "rathole_binary", return_value=None):
             self.assertIsNone(app_main._start_headless_tunnel(store))
 
+    def _filedrop_store(self, enabled=True, port=0, policy="auto", token="fd-token-123"):
+        import socket
+
+        store = config.ConfigStore(Path(self.tmp / "cfg"))
+        if port == 0:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+        store.save_filedrop(
+            {
+                "enabled": enabled,
+                "port": port,
+                "target_dir": str(self.tmp / "inbox"),
+                "policy": policy,
+                "token": token,
+            }
+        )
+        store.ensure_filedrop_cert()
+        return store
+
+    def test_start_headless_filedrop_starts_and_stops(self):
+        store = self._filedrop_store()
+        proc = app_main._start_headless_filedrop(store)
+        self.assertIsNotNone(proc)
+        assert proc is not None
+        try:
+            self.assertTrue(proc.running)
+            self.assertEqual(proc.port, store.filedrop_config()["port"])
+        finally:
+            proc.stop()
+        self.assertFalse(proc.running)
+
+    def test_start_headless_filedrop_disabled_returns_none(self):
+        store = self._filedrop_store(enabled=False)
+        self.assertIsNone(app_main._start_headless_filedrop(store))
+
+    def test_run_headless_stops_filedrop_on_exit(self):
+        store = self._filedrop_store()
+        store.set_master_password("abcd")
+        store.set("listen_mode", "localhost")
+        fake_filedrop = mock.Mock()
+        fake_filedrop.running = True
+        fake_filedrop.stop = mock.Mock()
+        eng = mock.Mock()
+        eng.start.return_value = 5915
+        eng.is_running.return_value = True
+        with mock.patch.object(app_main, "_start_headless_filedrop", return_value=fake_filedrop), \
+                mock.patch.object(app_main, "detect_session", return_value=FakeSession()), \
+                mock.patch.object(app_main.signal, "signal"), \
+                mock.patch.object(app_main.os, "getppid", side_effect=[1234, 1]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = app_main.run_headless(store, eng)
+        self.assertEqual(code, 0)
+        fake_filedrop.stop.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

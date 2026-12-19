@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.config import ConfigStore
 from app.filedrop.cert import make_endpoint_cert
 from app.filedrop.endpoint import FileDropEndpoint
 from tests.draft_client import DraftClient, entry_for_path
@@ -64,6 +65,102 @@ def stop_engine(proc: subprocess.Popen) -> None:
         proc.kill()
         proc.wait(timeout=5)
     proc._log.close()
+
+
+def wait_for_log(log_path: Path, needle: str, timeout: float = 20.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            text = log_path.read_text(errors="replace")
+        except OSError:
+            text = ""
+        if needle in text:
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"timed out waiting for {needle!r} in {log_path}")
+
+
+def port_closed(port: int) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+def upload_via_endpoint(endpoint_url: str, token: str, source: Path) -> None:
+    client = DraftClient("127.0.0.1", 1)
+    client.endpoint_url = endpoint_url
+    client.token = token
+    response = client.send_offers([entry_for_path(source)])
+    entry = response["files"][0]
+    assert entry["result"] == "accept", entry
+    client.upload_tus(source, entry["upload"]["url"])
+
+
+def test_headless_app_filedrop_e2e(tmp: Path) -> None:
+    cfg_dir = tmp / "app-cfg"
+    store = ConfigStore(cfg_dir)
+    vnc_port = free_port()
+    fd_port = free_port()
+    store.set("port", vnc_port)
+    store.set("listen_mode", "localhost")
+    store.set_master_password("abcd")
+    store.save_filedrop(
+        {
+            "enabled": True,
+            "port": fd_port,
+            "target_dir": str(tmp / "app-inbox"),
+            "policy": "auto",
+            "token": "headless-fd-token",
+        }
+    )
+    store.ensure_filedrop_cert()
+    env = os.environ.copy()
+    env.update(
+        {
+            "FREEVNC_CONFIG_DIR": str(cfg_dir),
+            "HOME": str(tmp),
+            "DISPLAY": os.environ.get("DISPLAY", ":99"),
+            "XDG_SESSION_TYPE": "x11",
+            "FREEVNC_BUNDLED": "1",
+        }
+    )
+    log_path = tmp / "app.log"
+    log = open(log_path, "wb")
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "app",
+            "--headless",
+            "--port",
+            str(vnc_port),
+            "--listen",
+            "localhost",
+        ],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env=env,
+    )
+    try:
+        wait_for_log(log_path, "File drop: listening", timeout=20)
+        source = tmp / "hello-headless.txt"
+        source.write_bytes(b"hello through the app headless server\n")
+        upload_via_endpoint(f"https://127.0.0.1:{fd_port}/", "headless-fd-token", source)
+        assert (tmp / "app-inbox" / "hello-headless.txt").read_bytes() == source.read_bytes()
+        print("PASS headless app runs the file-drop endpoint and accepts an upload")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+        log.close()
+    deadline = time.time() + 5
+    while time.time() < deadline and not port_closed(fd_port):
+        time.sleep(0.1)
+    assert port_closed(fd_port), "file-drop port still open after shutdown"
+    print("PASS headless app stops the file-drop endpoint on exit")
 
 
 def main() -> int:
@@ -155,6 +252,8 @@ def main() -> int:
                 stop_engine(proc2)
         finally:
             endpoint.stop()
+
+        test_headless_app_filedrop_e2e(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0

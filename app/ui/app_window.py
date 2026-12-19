@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import secrets
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +31,7 @@ from ..engine import (  # noqa: E402
     certificate_fingerprint,
     detect_session,
 )
+from ..filedrop.endpoint import FileDropController  # noqa: E402
 from ..firewall import detect_firewall  # noqa: E402
 from ..features import FEATURES, features_by_category, get_feature  # noqa: E402
 from ..network import connection_string, list_local_ipv4, list_monitors  # noqa: E402
@@ -130,6 +133,7 @@ class MainWindow(Gtk.Window):
         self.engine = engine
         self.tunnel_proc = tunnel_mod.TunnelProcess(config.dir)
         self._tunnel_cfg = config.tunnel_config()
+        self.filedrop_proc = FileDropController(ask_decider=self._ask_filedrop)
         self.set_default_size(1180, 800)
         self.set_size_request(980, 680)
         self.set_border_width(0)
@@ -564,6 +568,7 @@ class MainWindow(Gtk.Window):
         page.pack_start(firewall, False, False, 0)
 
         page.pack_start(self._build_tunnel_card(), False, False, 0)
+        page.pack_start(self._build_filedrop_card(), False, False, 0)
         return page
 
     def _build_tunnel_card(self) -> Gtk.Box:
@@ -753,6 +758,316 @@ class MainWindow(Gtk.Window):
         self.refresh()
         self.show_toast("Tunnel stopped")
         return False
+
+    def _build_filedrop_card(self) -> Gtk.Box:
+        """File drop (draft) card on the Connection page."""
+        card = make_card(
+            "File drop (draft)",
+            "Send files from a draft-compatible viewer into a folder on this machine. "
+            "Standard VNC viewers connect but cannot send files.",
+        )
+        row = make_row(12)
+        self.fd_toggle = Gtk.Switch()
+        self.fd_toggle.set_valign(Gtk.Align.CENTER)
+        self.fd_toggle.connect("notify::active", self._on_filedrop_toggled)
+        row.pack_start(self.fd_toggle, False, False, 0)
+        self._dynamic["fd_toggle"] = self.fd_toggle
+        self._dynamic["fd_status_badge"] = make_badge("Stopped", "muted")
+        row.pack_start(self._dynamic["fd_status_badge"], False, False, 0)
+        self._dynamic["fd_endpoint_label"] = make_label("—", "mono", selectable=True)
+        row.pack_start(self._dynamic["fd_endpoint_label"], True, True, 0)
+        card.pack_start(row, False, False, 0)
+
+        token_row = make_row(10)
+        token_row.pack_start(make_label("Token:", "body"), False, False, 0)
+        self._dynamic["fd_token_label"] = make_label("—", "mono", selectable=True)
+        token_row.pack_start(self._dynamic["fd_token_label"], True, True, 0)
+        card.pack_start(token_row, False, False, 0)
+
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        grid_row = make_row(10)
+        grid_row.pack_start(make_label("Port:", "body"), False, False, 0)
+        self.fd_port_spin = Gtk.SpinButton.new_with_range(1024, 65535, 1)
+        grid_row.pack_start(self.fd_port_spin, False, False, 0)
+        grid_row.pack_start(make_label("Policy:", "body"), False, False, 0)
+        self.fd_policy_combo = Gtk.ComboBoxText.new()
+        self.fd_policy_combo.append("auto", "Auto (save immediately)")
+        self.fd_policy_combo.append("ask", "Ask (approve each file)")
+        grid_row.pack_start(self.fd_policy_combo, False, False, 0)
+        form.pack_start(grid_row, False, False, 0)
+
+        grid_row = make_row(10)
+        grid_row.pack_start(make_label("Save folder:", "body"), False, False, 0)
+        self.fd_target_entry = Gtk.Entry()
+        self.fd_target_entry.set_placeholder_text("~/Downloads")
+        self.fd_target_entry.set_width_chars(40)
+        grid_row.pack_start(self.fd_target_entry, True, True, 0)
+        form.pack_start(grid_row, False, False, 0)
+        card.pack_start(form, False, False, 0)
+
+        buttons = make_row(8)
+        self.fd_save_btn = make_button(
+            "Save settings", "primary", self.apply_filedrop_settings
+        )
+        buttons.pack_start(self.fd_save_btn, False, False, 0)
+        self.fd_start_btn = make_button("Start", "success", self.start_filedrop)
+        buttons.pack_start(self.fd_start_btn, False, False, 0)
+        self.fd_stop_btn = make_button("Stop", "ghost", self.stop_filedrop)
+        buttons.pack_start(self.fd_stop_btn, False, False, 0)
+        self.fd_refresh_btn = make_button(
+            "Refresh received", "ghost", self.refresh_filedrop_received
+        )
+        buttons.pack_start(self.fd_refresh_btn, False, False, 0)
+        self._dynamic["fd_save_btn"] = self.fd_save_btn
+        self._dynamic["fd_start_btn"] = self.fd_start_btn
+        self._dynamic["fd_stop_btn"] = self.fd_stop_btn
+        self._dynamic["fd_refresh_btn"] = self.fd_refresh_btn
+        card.pack_start(buttons, False, False, 0)
+
+        self._dynamic["fd_status_label"] = make_label("", "body", wrap=True)
+        card.pack_start(self._dynamic["fd_status_label"], False, False, 0)
+
+        received_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        received_box.pack_start(make_label("Received files", "body"), False, False, 0)
+        self.fd_received_view = Gtk.TextView()
+        self.fd_received_view.set_editable(False)
+        self.fd_received_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.fd_received_view.set_monospace(True)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_size_request(-1, 110)
+        scroll.add(self.fd_received_view)
+        received_box.pack_start(scroll, True, True, 0)
+        card.pack_start(received_box, False, False, 0)
+        self._dynamic["fd_received_view"] = self.fd_received_view
+
+        card.pack_start(
+            make_label(
+                "File drop needs a draft-compatible viewer. Standard clients "
+                "(TigerVNC Viewer, Remmina, etc.) connect but do not support it — "
+                "drag-and-drop does not work with them.",
+                "muted",
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        return card
+
+    def _on_filedrop_toggled(self, switch: Gtk.Switch, _pspec) -> None:
+        if self._updating:
+            return
+        cfg = self._collect_filedrop_cfg()
+        if cfg["enabled"] and not cfg["token"]:
+            cfg["token"] = secrets.token_urlsafe(24)
+        try:
+            self.config.save_filedrop(cfg)
+        except OSError as exc:
+            self._updating = True
+            try:
+                self._dynamic["fd_toggle"].set_active(not cfg["enabled"])
+            finally:
+                self._updating = False
+            show_error_dialog(self, "Could not save file-drop settings", str(exc))
+            return
+        audit.record(
+            self.config.dir,
+            "filedrop_enabled_changed",
+            "on" if cfg["enabled"] else "off",
+        )
+        self.refresh()
+        self._update_filedrop_ui()
+        if cfg["enabled"] and self.engine.is_running() and not self.filedrop_proc.running:
+            self.start_filedrop(silent=True)
+        self.show_toast(
+            "File drop enabled" if cfg["enabled"] else "File drop disabled"
+        )
+
+    def _collect_filedrop_cfg(self) -> dict:
+        cfg = self.config.filedrop_config()
+        cfg["enabled"] = self._dynamic["fd_toggle"].get_active()
+        cfg["port"] = int(self.fd_port_spin.get_value())
+        cfg["target_dir"] = self.fd_target_entry.get_text().strip()
+        cfg["policy"] = (
+            "ask"
+            if self.fd_policy_combo.get_active_id() == "ask"
+            else "auto"
+        )
+        return cfg
+
+    def _sync_filedrop_widgets(self) -> None:
+        cfg = self.config.filedrop_config()
+        self._updating = True
+        try:
+            self._dynamic["fd_toggle"].set_active(cfg["enabled"])
+            self.fd_port_spin.set_value(cfg["port"])
+            self.fd_target_entry.set_text(cfg["target_dir"])
+            self.fd_policy_combo.set_active_id(
+                "ask" if cfg["policy"] == "ask" else "auto"
+            )
+        finally:
+            self._updating = False
+
+    def apply_filedrop_settings(self) -> None:
+        cfg = self._collect_filedrop_cfg()
+        target = Path(cfg["target_dir"]).expanduser()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            show_error_dialog(self, "Invalid save folder", str(exc))
+            return
+        cfg["target_dir"] = str(target)
+        was_running = self.filedrop_proc.running
+        if was_running:
+            self.filedrop_proc.stop()
+        try:
+            self.config.save_filedrop(cfg)
+        except OSError as exc:
+            show_error_dialog(self, "Could not save file-drop settings", str(exc))
+            return
+        if was_running and cfg["enabled"]:
+            if not self.filedrop_proc.start(cfg):
+                show_error_dialog(
+                    self,
+                    "Cannot restart file drop",
+                    self.filedrop_proc.last_error or "Unknown error",
+                )
+        audit.record(
+            self.config.dir,
+            "filedrop_settings_saved",
+            f"port={cfg['port']} policy={cfg['policy']} target={cfg['target_dir']}",
+        )
+        self._sync_filedrop_widgets()
+        self.refresh()
+        self._update_filedrop_ui()
+        self.show_toast("File drop settings saved")
+
+    def start_filedrop(self, silent: bool = False) -> bool:
+        cfg = self.config.filedrop_config()
+        if not cfg["enabled"]:
+            if not silent:
+                show_error_dialog(
+                    self,
+                    "File drop disabled",
+                    "Enable file drop in the File drop card first.",
+                )
+            self.refresh()
+            return False
+        if self.filedrop_proc.running:
+            self.refresh()
+            return True
+        if not self.filedrop_proc.start(cfg):
+            if not silent:
+                show_error_dialog(
+                    self,
+                    "Cannot start file drop",
+                    self.filedrop_proc.last_error or "Unknown error",
+                )
+            self.refresh()
+            self._update_filedrop_ui()
+            return False
+        audit.record(
+            self.config.dir,
+            "filedrop_started",
+            f"port={cfg['port']} policy={cfg['policy']}",
+        )
+        self.refresh()
+        self._update_filedrop_ui()
+        if not silent:
+            self.show_toast("File drop started")
+        return True
+
+    def stop_filedrop(self, silent: bool = False) -> bool:
+        if not self.filedrop_proc.running:
+            self.refresh()
+            return False
+        self.filedrop_proc.stop()
+        audit.record(self.config.dir, "filedrop_stopped")
+        self.refresh()
+        self._update_filedrop_ui()
+        if not silent:
+            self.show_toast("File drop stopped")
+        return False
+
+    def refresh_filedrop_received(self) -> None:
+        self._update_filedrop_ui()
+        self.show_toast("Received file list refreshed")
+
+    def _update_filedrop_ui(self) -> None:
+        cfg = self.config.filedrop_config()
+        url = f"https://127.0.0.1:{cfg['port']}/"
+        self._dynamic["fd_endpoint_label"].set_text(url)
+        self._dynamic["fd_token_label"].set_text(cfg["token"] or "—")
+        badge = self._dynamic["fd_status_badge"]
+        if self.filedrop_proc.running:
+            set_badge(badge, "Running", "success")
+            self._dynamic["fd_status_label"].set_text(
+                f"Listening on {url} — saving to {cfg['target_dir']} "
+                f"({len(self.filedrop_proc.received)} received)."
+            )
+        elif self.filedrop_proc.last_error:
+            set_badge(badge, "Error", "error")
+            self._dynamic["fd_status_label"].set_text(self.filedrop_proc.last_error)
+        else:
+            set_badge(badge, "Stopped", "muted")
+            self._dynamic["fd_status_label"].set_text(
+                f"File drop {'enabled' if cfg['enabled'] else 'disabled'} — "
+                f"press Start to listen on {url}."
+            )
+        lines = []
+        for item in self.filedrop_proc.received:
+            lines.append(
+                f"{item.get('name', '?')} — {int(item.get('size', 0))} bytes — "
+                f"{str(item.get('sha256', ''))[:16]}…"
+            )
+        text = "\n".join(lines) if lines else "No files received yet."
+        view = self._dynamic["fd_received_view"]
+        buffer = view.get_buffer()
+        current = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
+        if current != text:
+            buffer.set_text(text)
+
+    def _ask_filedrop(self, entry: dict) -> bool:
+        """Ask the user about one incoming file (blocks the HTTP thread)."""
+        decision = {"ok": False}
+        done = threading.Event()
+
+        def _show() -> None:
+            dialog = Gtk.Dialog(title="Incoming file", transient_for=self, modal=True)
+            dialog.add_button("Reject", Gtk.ResponseType.NO)
+            dialog.add_button("Approve", Gtk.ResponseType.YES)
+            content = dialog.get_content_area()
+            content.pack_start(
+                make_label(
+                    f"{entry.get('name', 'file')} "
+                    f"({int(entry.get('size', 0))} bytes) wants to be saved to "
+                    f"{self.config.filedrop_config()['target_dir']}",
+                    "body",
+                    wrap=True,
+                ),
+                False,
+                False,
+                0,
+            )
+            content.pack_start(
+                make_label(
+                    f"SHA-256 {str(entry.get('sha256', ''))[:32]}…",
+                    "mono",
+                    wrap=True,
+                ),
+                False,
+                False,
+                0,
+            )
+            dialog.show_all()
+            response = dialog.run()
+            dialog.destroy()
+            decision["ok"] = response == Gtk.ResponseType.YES
+            done.set()
+
+        GLib.idle_add(_show)
+        return done.wait(300)
 
     def _readonly_text_view(self, text: str) -> Gtk.ScrolledWindow:
         scroll = Gtk.ScrolledWindow()
@@ -1468,11 +1783,15 @@ class MainWindow(Gtk.Window):
             self.refresh_audit()
         elif key == "network":
             self.refresh_firewall()
+        if key == "connection":
+            self._sync_filedrop_widgets()
         self.refresh()
+        self._update_filedrop_ui()
 
     def _tick(self) -> bool:
         try:
             self.refresh()
+            self._update_filedrop_ui()
             if self._current_page == "logs":
                 self.refresh_logs()
                 self.refresh_audit()
@@ -1487,6 +1806,10 @@ class MainWindow(Gtk.Window):
     def _on_destroy(self, *_args) -> None:
         try:
             self.tunnel_proc.stop()
+        except Exception:
+            pass
+        try:
+            self.filedrop_proc.stop()
         except Exception:
             pass
         try:
@@ -1809,6 +2132,8 @@ class MainWindow(Gtk.Window):
             cfg = self.config.tunnel_config()
             if cfg.enabled and cfg.auto_start:
                 self.start_tunnel(silent=True)
+            if self.config.filedrop_config()["enabled"]:
+                self.start_filedrop(silent=True)
             self.show_toast("Server started")
             return True
         except (EngineError, AuthError) as exc:
@@ -1822,6 +2147,8 @@ class MainWindow(Gtk.Window):
             self.engine.stop()
         except Exception as exc:  # pragma: no cover - defensive
             show_error_dialog(self, "Cannot stop server", str(exc))
+        if self.filedrop_proc.running:
+            self.stop_filedrop(silent=True)
         self.refresh()
         self.show_toast("Server stopped")
         return False

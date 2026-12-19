@@ -122,6 +122,16 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Patch behaviour: both engines expose a `FileDropEndpoint` parameter (`[samehost ]URL TOKEN`, empty withdraws); when a client declares `0x46445031` in SetEncodings the server sends a zero-sized framebuffer rectangle with the draft-1 payload. The value is captured once, so endpoint changes take effect on restart/reconnect.
 - Wiring: `app/engine.py` `build_command()` appends `-FileDropEndpoint "samehost https://127.0.0.1:<port>/ <token>"` when file drop is enabled and a token exists. The tunnel public-port swap (announce the public URL when a tunnel exposes the file service) is Task 6.
 
+### 13. File drop UI and headless lifecycle (v0.6 Task 5)
+
+- Command: `REBUILD=1 ./scripts/test_linux.sh` in the Docker tester image.
+- Result: 60 core tests OK (including 3 new headless cases: start/stop the real endpoint, disabled returns None, `run_headless` stops the endpoint on exit), 25 UI smoke tests OK (including 7 new `TestFileDropUi` cases: card content/endpoint/token/folder/compatibility notice, start/stop status, received list, start error, `start_server` auto-start/stop, disabled skip, toggle persistence), and all integrations OK, `==> All Linux tests passed` (SUITE_EXIT=0).
+- `tests/integration_filedrop.py` now also runs the real app headless with file drop enabled and uploads through it:
+  - PASS headless app runs the file-drop endpoint and accepts an upload
+  - PASS headless app stops the file-drop endpoint on exit
+- UI: the Connection page has a File drop card (enable switch, endpoint URL + bearer token, port, policy Auto/Ask, save folder, Save/Start/Stop/Refresh received, received-file list, and an explicit notice that stock viewers connect but do not support file drop). Start/stop/auto-start-with-engine and stop-on-engine-stop/window-close are wired; `ask` policy shows an Approve/Reject dialog from the UI thread (the upload handler blocks until answered); headless mode starts/stops the endpoint and creates the save folder.
+- Test doubles: `FakeFileDrop` in `tests/test_ui_smoke.py` mirrors `FileDropController`; `_collect_texts` now includes Gtk.Label text.
+
 ## Not yet verified in this prototype
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
@@ -132,5 +142,5 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).
 - PAM service availability across non-Debian distros (app detects `tigervnc`/`vnc`/`login`/`system-auth`).
-- Mesh network; file-transfer UI wiring (the file-drop endpoint and draft client are verified, but the in-app UI still opens Coming Soon); chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
+- Mesh network; file-transfer UI wiring is verified (endpoint, draft client, UI/headless lifecycle), but uploads through a tunnel public URL and real drag-and-drop in stock viewers remain unverified (Tasks 6–7; stock viewers do not drop by design); chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
 - macOS Screen Sharing compatibility (targets TigerVNC Viewer first).

@@ -69,6 +69,9 @@ class FileDropEndpoint:
             self._thread.join(timeout=5)
             self._thread = None
 
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
     def handle_offers(self, payload: dict) -> dict:
         results = []
         for entry in payload.get("files") or []:
@@ -236,3 +239,43 @@ class _Handler(BaseHTTPRequestHandler):
                 time.sleep(15)
         except (OSError, ConnectionError):
             return
+
+
+class FileDropController:
+    """Owns a FileDropEndpoint lifecycle for the UI and headless runtime."""
+
+    def __init__(self, ask_decider=None):
+        self._ask = ask_decider
+        self._endpoint: FileDropEndpoint | None = None
+        self.last_error: str | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._endpoint is not None and self._endpoint.is_running()
+
+    @property
+    def port(self) -> int:
+        return self._endpoint.port if self._endpoint is not None else 0
+
+    @property
+    def received(self) -> list[dict]:
+        return list(self._endpoint.received) if self._endpoint is not None else []
+
+    def start(self, cfg: dict) -> bool:
+        if self.running:
+            return True
+        endpoint = FileDropEndpoint(cfg, decider=self._ask)
+        try:
+            endpoint.start()
+        except OSError as exc:
+            self.last_error = str(exc)
+            return False
+        self._endpoint = endpoint
+        self.last_error = None
+        return True
+
+    def stop(self) -> None:
+        if self._endpoint is not None:
+            self._endpoint.stop()
+        self._endpoint = None
+        self.last_error = None
