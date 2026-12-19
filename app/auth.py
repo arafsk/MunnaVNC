@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .paths import clean_subprocess_env, find_binary
 
-PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"  # gitleaks:allow
 MAX_VNC_PASSWORD_LEN = 8  # TigerVNC VncAuth uses up to 8 bytes
 MAX_MASTER_PASSWORD_LEN = 128  # TLSPlain hash path supports long passwords
 HASH_SALT_ALPHABET = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

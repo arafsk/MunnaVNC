@@ -212,11 +212,11 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   built from source/CMake (dynamic binary; `build/src/appimagetool`) plus
   `squashfs-tools`/dev packages in the Dockerfile. Local ephemeral signing test PASS for
   aarch64/x86_64 (Good signature/checksum; test-only key). The clean-container check was
-  parameterized (`APPIMAGE`/`CLEAN_IMAGE`/`CLEAN_PLATFORM`) and added to the release workflow
-  for aarch64; the local/CI clean-container run and CI publish verification remain pending
-  (CI result unverified: no GitHub auth; API 403 rate limit). Remaining: aarch64
-  clean-container/CI run, final candidate tag, CI publish verification, real key/secrets,
-  full suite/manual/docs/release.
+  parameterized (`APPIMAGE`/`CLEAN_IMAGE`/`CLEAN_PLATFORM`) and fixed for buildx/binfmt and
+  an absolute AppImage path; the fixed local run and CI publish verification remain pending
+  (CI v0.4.0-test.2 publish was skipped; CI result for the fixed workflow is unverified).
+  Remaining: aarch64 clean-container/CI run, final candidate tag, CI publish verification,
+  real key/secrets, full suite/manual/docs/release.
 - `v0.4.0-test.1` was pushed and triggered the release workflow; the aarch64 build fails, and
   the CI run result is unverified here (no GitHub auth; API 403 rate limit). The publish job
   needs `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; a local ephemeral signing-test key/script is
@@ -226,10 +226,12 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 
 ## Not yet verified in this prototype
 
-- aarch64 clean-container/CI run and publish verification; real GPG key/secrets; full suite
-  on the final commit; manual matrix/performance/fuzz remediation; N2/N3/N4/N5/N6/N7.
-  The clean-container check is parameterized and added to the release workflow; its local/CI
-  run and the CI publish result are unverified (no GitHub auth; API 403 rate limit).
+- aarch64 clean-container/CI run and publish verification; real GPG key/secrets; final candidate
+  tag; manual matrix/performance/fuzz remediation; N2/N3/N4/N5/N6/N7. The clean-container
+  check is parameterized/fixed (buildx/binfmt, absolute AppImage path); its local fixed-test
+  run and the CI publish result are unverified/pending (CI v0.4.0-test.2 publish was skipped).
+  Final x86_64 build `BUILD_EXIT=0` (54,422,008 B; sha `a3cc6b82…`); x86_64 clean-container
+  5/5 PASS; full suite `SUITE_EXIT=0`; gitleaks clean.
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
 - Live GNOME/KDE Wayland portal consent flow (container has no GNOME/KDE session; wlroots path verified under headless Sway). Manual verification on a GNOME/KDE Wayland desktop is recommended.

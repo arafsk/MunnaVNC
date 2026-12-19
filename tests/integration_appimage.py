@@ -30,7 +30,7 @@ from app.config import ConfigStore  # noqa: E402
 
 APPIMAGE = Path(os.environ.get(
     "APPIMAGE", str(ROOT / "dist" / "FreeVNC-Server-x86_64.AppImage")
-))
+)).resolve()
 CLEAN_IMAGE = os.environ.get("CLEAN_IMAGE", "freevnc-clean")
 CLEAN_PLATFORM = os.environ.get("CLEAN_PLATFORM", "")
 CONTAINER = "fv-appimage-test"
@@ -72,10 +72,19 @@ def ensure_clean_image() -> None:
         probe = subprocess.run(probe_cmd, capture_output=True)
         if probe.returncode == 0:
             return
-    print("Building clean test image (xvfb/xauth/xdotool/python3)...", flush=True)
-    build_cmd = ["docker", "build"]
     if CLEAN_PLATFORM:
-        build_cmd += ["--platform", CLEAN_PLATFORM]
+        # GitHub/Host Docker may not have qemu/binfmt registered for the target.
+        # Register it before buildx so the arm64 base image can execute /bin/sh.
+        subprocess.run(
+            ["docker", "run", "--privileged", "--rm", "tonistiigi/binfmt",
+             "--install", CLEAN_PLATFORM.split("/")[-1]],
+            check=True,
+        )
+    print("Building clean test image (xvfb/xauth/xdotool/python3)...", flush=True)
+    if CLEAN_PLATFORM:
+        build_cmd = ["docker", "buildx", "build", "--platform", CLEAN_PLATFORM]
+    else:
+        build_cmd = ["docker", "build"]
     build_cmd += ["-t", CLEAN_IMAGE, "-"]
     subprocess.run(
         build_cmd,
@@ -124,19 +133,24 @@ def main() -> int:
         }
     )
 
-    extract_root = tmp / "extract"
-    extract_root.mkdir()
-    subprocess.run([str(APPIMAGE), "--appimage-extract"], cwd=extract_root, check=True)
-    licenses = extract_root / "squashfs-root/usr/share/freevnc/licenses"
-    for name in (
-        "TIGERVNC-LICENCE.txt",
-        "TIGERVNC-SOURCE-OFFER.txt",
-        "THIRD_PARTY_NOTICE.txt",
-        "RATHOLE-APACHE-2.0.txt",
-    ):
-        assert (licenses / name).is_file(), f"AppImage is missing {name}"
-    assert "GNU GENERAL PUBLIC LICENSE" in (licenses / "TIGERVNC-LICENCE.txt").read_text(errors="ignore")
-    print("PASS AppImage bundles TigerVNC GPL license, source offer, and third-party notice", flush=True)
+    if CLEAN_PLATFORM:
+        # The target-arch AppImage cannot execute on the host; extract/verify inside
+        # the container after it starts (see the check below).
+        pass
+    else:
+        extract_root = tmp / "extract"
+        extract_root.mkdir()
+        subprocess.run([str(APPIMAGE), "--appimage-extract"], cwd=extract_root, check=True)
+        licenses = extract_root / "squashfs-root/usr/share/freevnc/licenses"
+        for name in (
+            "TIGERVNC-LICENCE.txt",
+            "TIGERVNC-SOURCE-OFFER.txt",
+            "THIRD_PARTY_NOTICE.txt",
+            "RATHOLE-APACHE-2.0.txt",
+        ):
+            assert (licenses / name).is_file(), f"AppImage is missing {name}"
+        assert "GNU GENERAL PUBLIC LICENSE" in (licenses / "TIGERVNC-LICENCE.txt").read_text(errors="ignore")
+        print("PASS AppImage bundles TigerVNC GPL license, source offer, and third-party notice", flush=True)
 
     command = (
         "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac >/tmp/xvfb.log 2>&1 & "
@@ -216,10 +230,23 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
+        if CLEAN_PLATFORM:
+            licenses = "/tmp/squashfs-root/usr/share/freevnc/licenses"
+            for name in (
+                "TIGERVNC-LICENCE.txt",
+                "TIGERVNC-SOURCE-OFFER.txt",
+                "THIRD_PARTY_NOTICE.txt",
+                "RATHOLE-APACHE-2.0.txt",
+            ):
+                assert container_exec("test", "-f", f"{licenses}/{name}").strip() == "", f"AppImage is missing {name}"
+            assert "GNU GENERAL PUBLIC LICENSE" in container_exec(
+                "grep", "-a", "GNU GENERAL PUBLIC LICENSE", f"{licenses}/TIGERVNC-LICENCE.txt"
+            )
+            print("PASS AppImage bundles TigerVNC GPL license, source offer, and third-party notice (arm64 container)", flush=True)
+
         assert upload.returncode == 0 and "PASS" in upload.stdout, upload.stdout + upload.stderr
-        assert (inbox / "appimage-upload.txt").read_bytes() == (
-            b"uploaded through the AppImage in a clean container\n"
-        )
+        uploaded = container_exec("cat", "/config/inbox/appimage-upload.txt")
+        assert uploaded == "uploaded through the AppImage in a clean container\n"
         print("PASS draft client uploads through the AppImage endpoint and the file lands", flush=True)
         success = True
         return 0

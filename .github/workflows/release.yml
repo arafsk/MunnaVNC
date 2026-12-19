@@ -45,7 +45,7 @@ jobs:
       - name: Build AppImage
         run: |
           if [ "${{ matrix.platform }}" = "linux/amd64" ]; then
-            ./packaging/build_appimage.sh
+            REBUILD=1 ./packaging/build_appimage.sh
           else
             PLATFORM=linux/arm64 REBUILD=1 ./packaging/build_appimage.sh
           fi
