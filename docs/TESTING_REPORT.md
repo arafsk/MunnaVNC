@@ -155,6 +155,24 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Scope/limits: the real engine advertises VeNCrypt version 2 and the draft client's version-2 list flow is not exercised end-to-end, so the clean check verifies the packaged patched-engine parameter and the endpoint upload; the VNC upload with the patched engine is covered by `tests/integration_filedrop.py` (`-SecurityTypes None`) and `tests/integration_tunnel.py` (vncviewer TLSVnc). Stock viewers do not implement the draft encoding, so viewer-driven drops remain out of scope by design.
 - Docs/ledger: `docs/TESTING_REPORT.md` §15, new `File drop` section in `docs/UI_SPEC.md`, file transfer marked implemented in `docs/ROADMAP.md` v0.6, new `File-drop endpoint security` section in `docs/SECURITY.md`, and `.superpowers/sdd/2026-12-19-vnc-file-drop/progress.md` ledger with the Task 6/7 rulings.
 
+### 16. Build reproducibility and packaging verification (post-v0.6)
+
+- Commands: two consecutive `./packaging/build_appimage.sh` builds (cached builder image),
+  plus `python3 tests/integration_appimage.py`.
+- Result: both builds SHA-256
+  d72f779a7d4049afa02d26cc21f113861e5800ef7d0766b6c3932e3aecefbdbd (REPRO=YES);
+  clean check 5 PASS (exit 0).
+- Mechanism: SOURCE_DATE_EPOCH from the latest tag v0.4.0 (1797540285) via
+  `packaging/build_appimage.sh`/`build_inside.sh`; `base_library.zip` entries rewritten
+  with fixed timestamps and sorted filenames (PyInstaller zip order/timestamps were a
+  source of variation); all AppDir file/dir/symlink mtimes normalized with `touch` before
+  appimagetool 1.9.1; appimagetool/mksquashfs honors SOURCE_DATE_EPOCH. PyInstaller
+  6.22.3, appimagetool 1.9.1, and the Debian bookworm base are pinned.
+- Earlier builds differed (158d0a5f… vs 91bf90ae… vs 658aee6f…) because of
+  `base_library.zip` entry order/timestamps and AppDir mtimes; fixed as above.
+- Remaining: post-commit/aarch64 rebuild verification, version/build metadata, and
+  provenance/attestation attached to releases (PROD-05/07/08).
+
 ## Not yet verified in this prototype
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).

@@ -19,8 +19,12 @@ owner, workaround, and risk acceptance.
 | Signing dry run | test tag with GPG secrets | `.asc`/`.sha256`, verify passes, release assets | release notes/log |
 
 Known current results: full suite `SUITE_EXIT=0`; clean check 5 PASS; Trivy fs clean;
-gitleaks no leaks; pip-audit clean. Reproducibility: two builds differed
-(158d0a5f… vs 91bf90ae…), so bit-for-bit is not yet demonstrated.
+gitleaks no leaks; pip-audit clean. Reproducibility: with SOURCE_DATE_EPOCH from the
+latest tag (v0.4.0, 1797540285), sorted `base_library.zip` entries, and normalized AppDir
+mtimes, two consecutive builds are identical (SHA-256
+d72f779a7d4049afa02d26cc21f113861e5800ef7d0766b6c3932e3aecefbdbd); the clean check is
+5 PASS. Remaining: post-commit/aarch64 rebuild verification and release provenance/
+attestation (PROD-05/07/08).
 
 ## Manual environment matrix
 

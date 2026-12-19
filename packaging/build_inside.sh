@@ -233,6 +233,41 @@ cp resources/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/freevnc-serv
 # Desktop file sanity check
 desktop-file-validate "$APPDIR/freevnc-server.desktop"
 
+# Reproducible builds: fix the source epoch, rewrite PyInstaller's base_library.zip
+# entry timestamps, and normalize every AppDir file/directory/symlink mtime before
+# appimagetool. This makes rebuilds of the same source/tag byte-identical where
+# the toolchain is otherwise deterministic.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  TAG="$(git -C /src describe --tags --abbrev=0 2>/dev/null || true)"
+  if [ -n "$TAG" ]; then
+    SOURCE_DATE_EPOCH="$(git -C /src log -1 --format=%ct "$TAG" 2>/dev/null || true)"
+  fi
+fi
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1700000000}"
+export SOURCE_DATE_EPOCH
+echo "==> Normalizing build metadata (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)"
+python3 - "$APPDIR/usr/bin/freevnc-server/_internal/base_library.zip" "$SOURCE_DATE_EPOCH" <<'PY'
+import os, sys, zipfile, time
+
+src, epoch = sys.argv[1], int(sys.argv[2])
+dt = time.gmtime(epoch)[:6]
+tmp = src + ".tmp"
+with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w") as zout:
+    zout.comment = zin.comment
+    for info in sorted(zin.infolist(), key=lambda item: item.filename):
+        data = zin.read(info.filename)
+        zi = zipfile.ZipInfo(info.filename, date_time=dt)
+        zi.compress_type = info.compress_type
+        zi.external_attr = info.external_attr
+        zi.internal_attr = info.internal_attr
+        zi.create_system = info.create_system
+        zi.comment = info.comment
+        zout.writestr(zi, data, compress_type=info.compress_type)
+os.replace(tmp, src)
+print(f"normalized base_library.zip entry timestamps to {dt}")
+PY
+find "$APPDIR" -depth -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+
 echo "==> Fetching appimagetool 1.9.1 (pinned + hash-checked)"
 case "$ARCH" in
   aarch64|arm64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"; TOOL_SHA="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"; APPIMAGE_ARCH="aarch64" ;;

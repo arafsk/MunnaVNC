@@ -68,14 +68,19 @@ not required for a production release of the current feature set.
   the targeted endpoint/tunnel/auth/TLS/engine-patch review are still to write; fuzz/manual
   findings and a second-engineer review/remediation log remain. Acceptance: review report,
   remediation log, published policy.
-- **PROD-05 — Reproducibility/attestation** (P1, 1–2 d, partial: rebuild check done; mismatch).
-  Two rebuilds produced different SHA-256 (158d0a5fceb8d7c111e9e68c9a4901d7ad6f7fe7d7cafe299e639f74c8ee7cfb
-  vs 91bf90aea78c27a547a5af7fad63cbaa33ff71d0230155ceaf8b87a56a3e6cc0), so bit-for-bit
-  reproducibility is not yet achieved. Remaining: identify sources (appimagetool/PyInstaller
-  timestamps/build IDs), add SOURCE_DATE_EPOCH/reproducible flags if feasible or document
-  nondeterminism; add build provenance/attestation; version/build metadata. Acceptance:
-  documented result and either matching rebuilds or an explicit nondeterminism rationale;
-  provenance/attestation attached to releases.
+- **PROD-05 — Reproducibility/attestation** (P1, 1–2 d, achieved for same source/tag;
+  post-commit/aarch64/attestation pending).
+  Two consecutive builds with SOURCE_DATE_EPOCH from v0.4.0 (1797540285), sorted
+  `base_library.zip` entry order, and normalized AppDir mtimes are identical:
+  SHA-256 d72f779a7d4049afa02d26cc21f113861e5800ef7d0766b6c3932e3aecefbdbd.
+  Mechanism: `packaging/build_appimage.sh` derives the epoch from the latest tag
+  (override with `SOURCE_DATE_EPOCH`); `build_inside.sh` rewrites `base_library.zip`
+  with fixed entry timestamps/sorted filenames and normalizes all AppDir
+  file/dir/symlink mtimes before appimagetool; appimagetool/mksquashfs honors
+  SOURCE_DATE_EPOCH. Earlier builds differed due to PyInstaller zip timestamps/order
+  and AppDir mtimes. Remaining: post-commit/aarch64 rebuild, version/build metadata,
+  and provenance/attestation attached to releases. Acceptance: matching rebuilds
+  achieved; attestation pending.
 
 ## M2 — CI/CD, signing, publishing (P0)
 

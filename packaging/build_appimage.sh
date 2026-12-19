@@ -14,6 +14,16 @@ IMAGE="${FREEVNC_BUILDER_IMAGE:-freevnc-builder-${TAG_SUFFIX}}"
 
 BUILD_ARGS=()
 RUN_ARGS=(--rm -v "$ROOT":/src -w /src)
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  TAG="$(git -C "$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
+  if [ -n "$TAG" ]; then
+    SOURCE_DATE_EPOCH="$(git -C "$ROOT" log -1 --format=%ct "$TAG" 2>/dev/null || true)"
+  fi
+fi
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1700000000}"
+export SOURCE_DATE_EPOCH
+RUN_ARGS+=(-e "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH")
+echo "==> SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 if [ -n "$PLATFORM" ]; then
   BUILD_ARGS+=(--platform "$PLATFORM")
   RUN_ARGS+=(--platform "$PLATFORM")
