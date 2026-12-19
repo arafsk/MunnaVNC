@@ -84,7 +84,7 @@ class DraftClient:
         self.token = ""
         self.flags = 0
 
-    def connect(self) -> None:
+    def connect(self, declare_endpoint: bool = True) -> None:
         sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         if self.ssl_context is not None:
             sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
@@ -107,7 +107,10 @@ class DraftClient:
             raise RuntimeError("security authentication failed")
         self._sendall(b"\x01")  # ClientInit: shared
         self._read_server_init()
-        self.set_encoding(DESKTOP_ENDPOINT_ENCODING)
+        if declare_endpoint:
+            self.set_encoding(DESKTOP_ENDPOINT_ENCODING)
+        else:
+            self.set_encoding(0)  # raw only: no endpoint announcement
 
     def close(self) -> None:
         for stream in (self.files, self.sock):
@@ -125,34 +128,47 @@ class DraftClient:
             + struct.pack(">I", 0)
         )
 
-    def read_endpoint(self) -> tuple[str, str, int]:
-        while True:
-            msg_type = self._read_u8()
-            if msg_type == 0:  # FramebufferUpdate
-                self._read_u8()  # pad
-                rects = self._read_u16()
-                for _ in range(rects):
-                    right = self._read_u16()
-                    _bottom = self._read_u16()
-                    width = self._read_u16()
-                    height = self._read_u16()
-                    encoding = self._read_u32()
-                    if encoding == DESKTOP_ENDPOINT_ENCODING:
-                        return self._parse_endpoint_rect()
-                    if encoding == 0:  # raw
-                        self._skip(width * height * (self.pixel_format_bpp // 8))
-                    else:
-                        raise RuntimeError(f"unsupported rect encoding: {encoding:#x}")
-            elif msg_type == 1:  # SetColourMapEntries
-                self._read_u8()  # pad
-                count = self._read_u16()
-                self._skip(6 * count)
-            elif msg_type == 2:  # Bell
-                continue
-            elif msg_type == 3:  # ServerCutText
-                self._skip(self._read_u32())
-            else:
-                raise RuntimeError(f"unexpected server message: {msg_type}")
+    def read_endpoint(self, timeout: float | None = None) -> tuple[str, str, int] | None:
+        """Read the announcement, or return None if it does not arrive."""
+        old_timeout = None
+        if timeout is not None and self.sock is not None:
+            old_timeout = self.sock.gettimeout()
+            self.sock.settimeout(timeout)
+        try:
+            while True:
+                msg_type = self._read_u8()
+                if msg_type == 0:  # FramebufferUpdate
+                    self._read_u8()  # pad
+                    rects = self._read_u16()
+                    for _ in range(rects):
+                        _x = self._read_u16()
+                        _y = self._read_u16()
+                        width = self._read_u16()
+                        height = self._read_u16()
+                        encoding = self._read_u32()
+                        if encoding == DESKTOP_ENDPOINT_ENCODING:
+                            return self._parse_endpoint_rect()
+                        if encoding == 0:  # raw
+                            self._skip(width * height * (self.pixel_format_bpp // 8))
+                        else:
+                            raise RuntimeError(
+                                f"unsupported rect encoding: {encoding:#x}"
+                            )
+                elif msg_type == 1:  # SetColourMapEntries
+                    self._read_u8()  # pad
+                    count = self._read_u16()
+                    self._skip(6 * count)
+                elif msg_type == 2:  # Bell
+                    continue
+                elif msg_type == 3:  # ServerCutText
+                    self._skip(self._read_u32())
+                else:
+                    raise RuntimeError(f"unexpected server message: {msg_type}")
+        except socket.timeout:
+            return None
+        finally:
+            if old_timeout is not None and self.sock is not None:
+                self.sock.settimeout(old_timeout)
 
     def send_offers(self, entries: list[dict], links: list[dict] | None = None) -> dict:
         body = {"files": list(entries), "links": list(links or [])}

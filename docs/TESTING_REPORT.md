@@ -110,6 +110,18 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   - PASS tunnel/VM processes stopped and ports released
 - AppImage (Task 8): `./packaging/build_appimage.sh` → `dist/FreeVNC-Server-x86_64.AppImage` (52 MB) + `.sha256` (verified OK). Clean-container check in `ubuntu:24.04` with only Xvfb/xauth/xdotool and runtime libs (no host Python/GTK/TigerVNC): the AppImage (`--appimage-extract-and-run`, no FUSE) launches and its `freevnc-server` window maps under Xvfb. The extracted AppDir contains `usr/bin/rathole` reporting Build Version 0.5.0 with base64/noise/server/client/tls features, and `usr/share/freevnc/licenses/RATHOLE-APACHE-2.0.txt`.
 
+### 12. File drop engine announcement (v0.6 Task 4)
+
+- Command: `REBUILD=1 ./scripts/test_linux.sh` in the Docker tester image (rebuilt with `packaging/patches/filedrop-announcement.py`; compiled TigerVNC 1.16.2 engines).
+- Result: 57 core tests OK (including 3 new `FileDropEngineCommandTests` cases: parameter present when enabled, absent when disabled, absent when the token is empty), 18 UI smoke OK, headless CLI OK, engine/tunnel/clipboard/system-auth/Wayland integrations OK, `==> All Linux tests passed` (SUITE_EXIT=0).
+- `tests/integration_filedrop.py` (patched x0vncserver + draft client, `-SecurityTypes None` so the minimal client can reach SetEncodings) passed:
+  - PASS engine listening with FileDropEndpoint
+  - PASS draft client receives DesktopEndpoint announcement (URL/token/SameHost flag)
+  - PASS draft client uploads through patched engine (SHA-256 file lands in inbox)
+  - PASS client without the encoding gets no announcement
+- Patch behaviour: both engines expose a `FileDropEndpoint` parameter (`[samehost ]URL TOKEN`, empty withdraws); when a client declares `0x46445031` in SetEncodings the server sends a zero-sized framebuffer rectangle with the draft-1 payload. The value is captured once, so endpoint changes take effect on restart/reconnect.
+- Wiring: `app/engine.py` `build_command()` appends `-FileDropEndpoint "samehost https://127.0.0.1:<port>/ <token>"` when file drop is enabled and a token exists. The tunnel public-port swap (announce the public URL when a tunnel exposes the file service) is Task 6.
+
 ## Not yet verified in this prototype
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
@@ -120,5 +132,5 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).
 - PAM service availability across non-Debian distros (app detects `tigervnc`/`vnc`/`login`/`system-auth`).
-- Mesh network, file transfer, chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
+- Mesh network; file-transfer UI wiring (the file-drop endpoint and draft client are verified, but the in-app UI still opens Coming Soon); chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
 - macOS Screen Sharing compatibility (targets TigerVNC Viewer first).

@@ -53,6 +53,9 @@ python3 tests/integration_engine.py
 echo "==> Tunnel integration test (rathole server+client + x0vncserver + vncviewer through the tunnel)"
 python3 tests/integration_tunnel.py
 
+echo "==> File drop integration test (patched engine announcement + draft client upload)"
+python3 tests/integration_filedrop.py
+
 echo "==> X11 clipboard round-trip test (x0vncserver + vncviewer + xclip)"
 python3 tests/integration_clipboard.py
 

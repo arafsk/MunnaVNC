@@ -23,6 +23,7 @@ COPY patches/ /tmp/build-patches/
 RUN git clone --depth 1 --branch v1.16.2 https://github.com/TigerVNC/tigervnc.git /tmp/tigervnc && \
     python3 /tmp/build-patches/w0vncserver-no-keyboard.py /tmp/tigervnc && \
     python3 /tmp/build-patches/freevnc-auth-validator.py /tmp/tigervnc && \
+    python3 /tmp/build-patches/filedrop-announcement.py /tmp/tigervnc && \
     cmake -S /tmp/tigervnc -B /tmp/tigervnc/build \
       -DCMAKE_BUILD_TYPE=Release -DBUILD_VIEWER=OFF -DBUILD_JAVA=OFF \
       -DENABLE_H264=OFF -DENABLE_NLS=OFF -DENABLE_SYSTEMD=OFF -DENABLE_SELINUX=OFF \

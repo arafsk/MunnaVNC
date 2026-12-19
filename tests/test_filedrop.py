@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import tempfile
@@ -13,7 +14,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from app import config
+from app import config, engine
+from app.engine import ServerEngine, SessionInfo
 from app.filedrop import cert
 from app.filedrop.endpoint import FileDropEndpoint
 
@@ -356,6 +358,68 @@ class FileDropEndpointTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertIn("text/event-stream", resp.headers["Content-Type"])
             self.assertTrue(resp.readline().startswith(b":"))
+
+
+class FileDropEngineCommandTests(unittest.TestCase):
+    """engine.build_command() passes the endpoint only when file drop is on."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self._old_config_dir = os.environ.get("FREEVNC_CONFIG_DIR")
+        os.environ["FREEVNC_CONFIG_DIR"] = str(self.tmp / "cfg")
+        self.config = config.ConfigStore()
+        self.config.set("port", 5900)
+        self.config.set("auth_mode", "master")
+        self.config.set("master_password", "abcd")
+        self.engine = ServerEngine(self.config)
+        self._orig_detect = engine.detect_session
+        engine.detect_session = lambda: SessionInfo("x11", ":99", True, "")
+        self.addCleanup(setattr, engine, "detect_session", self._orig_detect)
+
+    def tearDown(self) -> None:
+        if self._old_config_dir is None:
+            os.environ.pop("FREEVNC_CONFIG_DIR", None)
+        else:
+            os.environ["FREEVNC_CONFIG_DIR"] = self._old_config_dir
+        self._tmp.cleanup()
+
+    def _cmd(self) -> list[str]:
+        if shutil.which("x0vncserver") is None:
+            self.skipTest("x0vncserver not installed")
+        return self.engine.build_command()
+
+    def test_no_parameter_when_disabled(self) -> None:
+        self.config.set("filedrop", {"enabled": False})
+        self.assertNotIn("-FileDropEndpoint", self._cmd())
+
+    def test_parameter_when_enabled(self) -> None:
+        self.config.save_filedrop(
+            {
+                "enabled": True,
+                "port": 5902,
+                "target_dir": str(self.tmp / "inbox"),
+                "policy": "auto",
+                "token": "engine-token-123",
+            }
+        )
+        cmd = self._cmd()
+        idx = cmd.index("-FileDropEndpoint")
+        self.assertEqual(
+            cmd[idx + 1], "samehost https://127.0.0.1:5902/ engine-token-123"
+        )
+
+    def test_parameter_withdrawn_without_token(self) -> None:
+        self.config.save_filedrop(
+            {
+                "enabled": True,
+                "port": 5902,
+                "target_dir": str(self.tmp / "inbox"),
+                "policy": "auto",
+                "token": "",
+            }
+        )
+        self.assertNotIn("-FileDropEndpoint", self._cmd())
 
 
 if __name__ == "__main__":

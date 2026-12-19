@@ -315,6 +315,14 @@ class ServerEngine:
                         str(self.password_file),
                     ]
                 )
+        filedrop = self.config.filedrop_config()
+        if filedrop["enabled"] and filedrop["token"]:
+            # Task 6: when a tunnel exposes the file service on a public port,
+            # announce that public URL instead of the local one with SameHost.
+            endpoint_url = f"https://127.0.0.1:{filedrop['port']}/"
+            cmd.extend(
+                ["-FileDropEndpoint", f"samehost {endpoint_url} {filedrop['token']}"]
+            )
         cmd.extend(
             [
                 "-BlacklistThreshold",
