@@ -40,7 +40,7 @@ FD_TOKEN = "appimage-fd-token"
 CLEAN_DOCKERFILE = """\
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-    xvfb xauth xdotool python3 p7zip-full tigervnc-viewer tigervnc-scraping-server && rm -rf /var/lib/apt/lists/*
+    xvfb xauth xdotool python3 p7zip-full tigervnc-tools && ln -sf tigervncpasswd /usr/bin/vncpasswd && rm -rf /var/lib/apt/lists/*
 """
 
 
