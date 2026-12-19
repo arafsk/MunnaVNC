@@ -40,7 +40,7 @@ FD_TOKEN = "appimage-fd-token"
 CLEAN_DOCKERFILE = """\
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-    xvfb xauth xdotool python3 squashfs-tools && rm -rf /var/lib/apt/lists/*
+    xvfb xauth xdotool python3 p7zip-full && rm -rf /var/lib/apt/lists/*
 """
 
 
@@ -71,7 +71,15 @@ def ensure_clean_image() -> None:
         probe_cmd += [CLEAN_IMAGE, "python3", "--version"]
         probe = subprocess.run(probe_cmd, capture_output=True)
         if probe.returncode == 0:
-            return
+            if not CLEAN_PLATFORM:
+                return
+            # Rebuild if the cached image predates squashfs-tools (needed for
+            # the aarch64 AppImage extraction).
+            tool_cmd = probe_cmd[:-1] + ["sh", "-c", "command -v unsquashfs >/dev/null && command -v 7z >/dev/null"]
+            tool = subprocess.run(tool_cmd, capture_output=True)
+            if tool.returncode == 0:
+                return
+            subprocess.run(["docker", "rmi", CLEAN_IMAGE], capture_output=True)
     if CLEAN_PLATFORM:
         # GitHub/Host Docker may not have qemu/binfmt registered for the target.
         # Register it before buildx so the arm64 base image can execute /bin/sh.
@@ -154,10 +162,9 @@ def main() -> int:
 
     if CLEAN_PLATFORM:
         # Do not execute the AppImage runtime in the target container (some
-        # type2 runtimes fail under qemu); extract the embedded squashfs instead.
+        # type2 runtimes fail under qemu); let 7z extract the AppImage payload.
         extraction = (
-            "cd /tmp && OFFSET=$(grep -abo 'hsqs' /app/FreeVNC-Server.AppImage | tail -1 | cut -d: -f1) && "
-            "unsquashfs -o \"$OFFSET\" /app/FreeVNC-Server.AppImage /tmp/squashfs-root >/tmp/extract.log 2>&1; "
+            "cd /tmp && 7z x -y /app/FreeVNC-Server.AppImage -o/tmp/squashfs-root >/tmp/extract.log 2>&1; "
         )
     else:
         extraction = (

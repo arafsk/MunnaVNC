@@ -215,8 +215,9 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   parameterized (`APPIMAGE`/`CLEAN_IMAGE`/`CLEAN_PLATFORM`) and fixed for buildx/binfmt and
   an absolute AppImage path; the fixed local run and CI publish verification remain pending
   (CI v0.4.0-test.2 publish was skipped; CI result for the fixed workflow is unverified).
-  Remaining: aarch64 clean-container/CI run (fixed unsquashfs extraction test running), final
-  candidate tag, CI publish verification under keyless attestation, full suite/manual/docs/release.
+  aarch64 clean-container check PASS 5/5 (`CLEAN_EXIT=0`, arm64 file-drop endpoint included) with
+  p7zip `7z x` extraction. Remaining: final candidate tag, CI publish verification under keyless
+  attestation, full suite/manual/docs/release.
 - `v0.4.0-test.1` was pushed and triggered the release workflow; the aarch64 build fails, and
   the CI run result is unverified here (no GitHub auth; API 403 rate limit). The publish job
   needs `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; a local ephemeral signing-test key/script is

@@ -30,7 +30,7 @@ Current state (2026-12-19):
   1.9.1 source/CMake build + `build/src/appimagetool` path) and the Dockerfile additions
   (`libgpgme-dev libgcrypt-dev libcurl4-openssl-dev squashfs-tools`) are in place. Local
   ephemeral signing test PASS for aarch64/x86_64 (Good signature/checksum; test-only key).
-  Remaining: aarch64 clean-container/CI check (fixed unsquashfs extraction test running; local/CI evidence pending), final candidate tag, CI publish verification under the keyless attestation decision, full suite/manual/docs/release.
+  aarch64 clean-container check PASS: 5/5, `CLEAN_EXIT=0`, including the arm64 clean-container file-drop endpoint. Remaining: final candidate tag, CI publish verification under the keyless attestation decision, full suite/manual/docs/release.
 - Release/test: `v0.4.0-test.1` was pushed and triggered the release workflow, but the aarch64
   build fails; the CI run result is unverified from this environment (`gh` not authenticated,
   no browser login, unauthenticated API rate-limited 403). The publish job needs
@@ -212,7 +212,7 @@ not required for a production release of the current feature set.
 |---|---|---|
 | Core/UI/tunnel/file-drop tests | Docker full suite | Green (62/22/25 + integrations; 37 fuzz) |
 | x86_64 build/clean-container/AppImage | `tests/integration_appimage.py` | Final build `BUILD_EXIT=0` (54,422,008 B; sha `a3cc6b82…`); clean-container 5/5 PASS after the inbox-permission fix; full suite `SUITE_EXIT=0`; gitleaks clean. CI v0.4.0-test.2 failed on the x86_64 build (`vncpasswd` not found) with publish skipped; final workflow forces `REBUILD=1`; CI re-run/publish pending |
-| arm64 build/clean-container/CI | Docker/CI | Build passed: `BUILD_EXIT=0`; AppImage AArch64, sha `bbc7deb8…`; local signing test PASS. Clean-container check uses unsquashfs extraction (avoids AppImage runtime exec under qemu); fixed test running; CI/publish pending under keyless attestation (N2/PROD-11) |
+| arm64 build/clean-container/CI | Docker/CI | Build passed: `BUILD_EXIT=0`; AppImage AArch64, sha `bbc7deb8…`; local signing test PASS. Clean-container check PASS 5/5 (`CLEAN_EXIT=0`) using p7zip `7z x` extraction (avoids AppImage runtime exec under qemu); CI/publish pending under keyless attestation (N2/PROD-11) |
 | GNOME/KDE portal/keyring | Real desktop | Planned/manual (unverified) |
 | Real-compositor Wayland | Real desktop | Planned/manual (unverified) |
 | Non-Debian AppImage/distros | Container/QA | Planned (unverified) |
@@ -231,7 +231,7 @@ not required for a production release of the current feature set.
 - GPL compliance requires the license/source offer and a source bundle/offer for the patched
   TigerVNC binaries; legal review recommended.
 - appimagetool/TigerVNC/rathole must stay pinned; upstream changes require a deliberate rebuild.
-- Resolved: aarch64 appimagetool static-pie/qemu execution via source/CMake build + `squashfs-tools` (N1; artifact/sha/signing test PASS); aarch64 clean-container check uses unsquashfs extraction and is running; keyless artifact attestation is the release decision (N2/N3); remaining risks: local/CI aarch64 clean-container evidence (N2/PROD-11); manual real-desktop/QA access (N5); GPL source offer/source bundle; pinned builds/reproducibility.
+- Resolved: aarch64 appimagetool static-pie/qemu execution via source/CMake build + `squashfs-tools` (N1; artifact/sha/signing test PASS); aarch64 clean-container check PASS 5/5 with p7zip `7z x` extraction (N2/PROD-11); keyless artifact attestation is the release decision (N2/N3); remaining risks: final CI publish verification; manual real-desktop/QA access (N5); GPL source offer/source bundle; pinned builds/reproducibility.
 - Decisions: see the Decisions table above; owner approval required for signing key/secrets, support/SLA, distribution formats, and any commercial/legal terms. M5 is a separate track and is not required for the current-feature production release.
 
 ## Feature-complete 1.0 (M5) tracks
