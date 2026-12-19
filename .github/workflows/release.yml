@@ -34,7 +34,7 @@ jobs:
             clean_check: true
           - platform: linux/arm64
             arch: aarch64
-            clean_check: false
+            clean_check: true
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -50,7 +50,14 @@ jobs:
             PLATFORM=linux/arm64 REBUILD=1 ./packaging/build_appimage.sh
           fi
       - name: Clean-container check (x86_64)
-        if: matrix.clean_check
+        if: matrix.arch == 'x86_64'
+        run: python3 tests/integration_appimage.py
+      - name: Clean-container check (aarch64)
+        if: matrix.arch == 'aarch64'
+        env:
+          APPIMAGE: dist/FreeVNC-Server-aarch64.AppImage
+          CLEAN_IMAGE: freevnc-clean-arm64
+          CLEAN_PLATFORM: linux/arm64
         run: python3 tests/integration_appimage.py
       - name: Upload AppImage
         uses: actions/upload-artifact@v4

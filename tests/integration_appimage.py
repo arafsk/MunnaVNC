@@ -6,8 +6,10 @@ no host Python/GTK/system TigerVNC), verifies the packaged patched engine
 received -FileDropEndpoint, and uploads a file through the app's file-drop
 endpoint with the draft client, checking it lands in the configured folder.
 
-Requires dist/FreeVNC-Server-x86_64.AppImage (run
-./packaging/build_appimage.sh first) and Docker.
+Requires the built AppImage (default dist/FreeVNC-Server-x86_64.AppImage; run
+./packaging/build_appimage.sh first) and Docker. Set APPIMAGE/CLEAN_IMAGE/CLEAN_PLATFORM
+for an aarch64 clean-container run (e.g. APPIMAGE=...aarch64.AppImage
+CLEAN_IMAGE=freevnc-clean-arm64 CLEAN_PLATFORM=linux/arm64).
 """
 
 from __future__ import annotations
@@ -26,8 +28,11 @@ sys.path.insert(0, str(ROOT))
 
 from app.config import ConfigStore  # noqa: E402
 
-APPIMAGE = ROOT / "dist" / "FreeVNC-Server-x86_64.AppImage"
-CLEAN_IMAGE = "freevnc-clean"
+APPIMAGE = Path(os.environ.get(
+    "APPIMAGE", str(ROOT / "dist" / "FreeVNC-Server-x86_64.AppImage")
+))
+CLEAN_IMAGE = os.environ.get("CLEAN_IMAGE", "freevnc-clean")
+CLEAN_PLATFORM = os.environ.get("CLEAN_PLATFORM", "")
 CONTAINER = "fv-appimage-test"
 MASTER_PASSWORD = "T7pass12"
 FD_TOKEN = "appimage-fd-token"
@@ -60,15 +65,20 @@ def ensure_clean_image() -> None:
         capture_output=True,
     )
     if check.returncode == 0:
-        probe = subprocess.run(
-            ["docker", "run", "--rm", CLEAN_IMAGE, "python3", "--version"],
-            capture_output=True,
-        )
+        probe_cmd = ["docker", "run", "--rm"]
+        if CLEAN_PLATFORM:
+            probe_cmd += ["--platform", CLEAN_PLATFORM]
+        probe_cmd += [CLEAN_IMAGE, "python3", "--version"]
+        probe = subprocess.run(probe_cmd, capture_output=True)
         if probe.returncode == 0:
             return
     print("Building clean test image (xvfb/xauth/xdotool/python3)...", flush=True)
+    build_cmd = ["docker", "build"]
+    if CLEAN_PLATFORM:
+        build_cmd += ["--platform", CLEAN_PLATFORM]
+    build_cmd += ["-t", CLEAN_IMAGE, "-"]
     subprocess.run(
-        ["docker", "build", "-t", CLEAN_IMAGE, "-"],
+        build_cmd,
         input=CLEAN_DOCKERFILE,
         text=True,
         check=True,
@@ -138,12 +148,11 @@ def main() -> int:
         "/tmp/squashfs-root/usr/bin/freevnc-server/freevnc-server --headless --port 5900 >/tmp/app.log 2>&1 & "
         "sleep 3600"
     )
+    run_cmd = ["docker", "run", "--name", CONTAINER]
+    if CLEAN_PLATFORM:
+        run_cmd += ["--platform", CLEAN_PLATFORM]
     proc = subprocess.Popen(
-        [
-            "docker",
-            "run",
-            "--name",
-            CONTAINER,
+        run_cmd + [
             "-v",
             f"{config_dir}:/config",
             "-v",
