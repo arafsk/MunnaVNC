@@ -1,8 +1,9 @@
 # Release signing runbook — FreeVNC Server
 
-Purpose: sign the AppImages and checksums produced by `.github/workflows/release.yml`, and
-let verifiers confirm which key built a release. The release workflow refuses to publish
-without `GPG_PRIVATE_KEY`; an unsigned release is not production.
+Purpose: publish the AppImages and checksums produced by `.github/workflows/release.yml` with
+keyless GitHub artifact attestations. The workflow does not require `GPG_PRIVATE_KEY`/
+`GPG_PASSPHRASE`; verifiers check provenance with `gh attestation verify` and integrity with
+SHA-256. GPG signing is optional/supplemental for verifiers who need a stable key.
 
 ## 1. Key generation (offline/secure host)
 
@@ -105,10 +106,11 @@ new key fingerprint. Treat artifacts signed with the compromised key as untruste
 - CI cannot find the key: check the environment/scoping of the secrets and that the release
   job has access to the environment.
 
-## 7. Keyless option (supplement, not a replacement)
+## 7. Keyless release mode (default)
 
-GitHub artifact attestation (`actions/attest-build-provenance`) and SHA-256 checksums provide
-build provenance/integrity, but they do not replace a long-lived release key for
-verifiers who need a stable signing identity. If keyless signing is adopted, document the
-trust chain and keep checksums; do not present attestation as a substitute for GPG without
-a deliberate decision.
+The release workflow uses `actions/attest-build-provenance@v2` with OIDC, verifies each
+attestation with `gh attestation verify`, and publishes the AppImages + `.sha256` files.
+There are no GPG secrets. The trust chain is: GitHub Actions OIDC identity -> artifact
+attestation -> `gh attestation verify <file> --repo <owner>/<repo>`; checksums verify
+integrity. GPG key signing can be added later as a supplemental stable identity, but it is
+not required for this release mode.

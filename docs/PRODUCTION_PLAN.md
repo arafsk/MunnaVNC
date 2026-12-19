@@ -30,11 +30,11 @@ Current state (2026-12-19):
   1.9.1 source/CMake build + `build/src/appimagetool` path) and the Dockerfile additions
   (`libgpgme-dev libgcrypt-dev libcurl4-openssl-dev squashfs-tools`) are in place. Local
   ephemeral signing test PASS for aarch64/x86_64 (Good signature/checksum; test-only key).
-  Remaining: aarch64 clean-container/CI check (fixed test/absolute path in progress; local/CI evidence pending), final candidate tag, CI publish verification (needs repo GPG secrets or a keyless decision), real key/secrets, full suite/manual/docs/release.
+  Remaining: aarch64 clean-container/CI check (fixed unsquashfs extraction test running; local/CI evidence pending), final candidate tag, CI publish verification under the keyless attestation decision, full suite/manual/docs/release.
 - Release/test: `v0.4.0-test.1` was pushed and triggered the release workflow, but the aarch64
   build fails; the CI run result is unverified from this environment (`gh` not authenticated,
   no browser login, unauthenticated API rate-limited 403). The publish job needs
-  `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`. A local ephemeral signing-test key/script is prepared
+  Keyless GitHub artifact attestation (`actions/attest-build-provenance@v2`) + SHA-256; no GPG secrets. A local ephemeral key/script is only for optional supplemental signing tests
   (test-only, not the release key); the real key/secrets are pending.
 - Manual/verification: matrix/checklist exist; GNOME/KDE/portal/keyring, non-Debian, aarch64,
   AppImage runtime/non-root/upgrades, soak/performance, TLS/engine patch fuzz, connection/rate
@@ -48,7 +48,7 @@ Current state (2026-12-19):
 |---|---|---|
 | Supported platforms | Linux x86_64/aarch64 glibc distros via AppImage; Alpine/musl, login-screen capture, macOS Screen Sharing out | Recommended |
 | Distribution formats | AppImages both arches first; deb/rpm/flatpak/auto-update later P1 | Recommended |
-| Signing | Dedicated offline ed25519 release key; GPG secrets in a protected GitHub environment; keyless attestation supplement only; key owner project owner; rotation/revocation per runbook | Key/secrets pending; owner action |
+| Signing | Keyless GitHub artifact attestation (OIDC) + SHA-256; GPG optional supplemental; key owner project owner; rotation/revocation per runbook | Keyless decision; no GPG secrets required |
 | Support/SLA | Best-effort/community for current-feature release; security-only; no commercial support unless decided; response TBD | Recommended |
 | M5 | Feature-complete 1.0 separate; not required for current-feature production | Decided (separate track) |
 | Version/SemVer | v0.4.0 current; v0.4.0-test.N test tags; production vX.Y.Z; changelog | Recommended |
@@ -60,8 +60,8 @@ Current state (2026-12-19):
 | # | Action | Priority | Owner | Estimate | Dependencies | Acceptance / evidence |
 |---|---|---|---|---|---|---|
 | N1 (done) | aarch64 appimagetool execution fixed: appimagetool 1.9.1 source/CMake dynamic build (`build/src/appimagetool`), `squashfs-tools`/dev packages in the Dockerfile; rebuild; verify artifact/arch/sha | P0 | Engineer | 0.5–1 d | Dockerfile/build_inside apt packages; appimagetool 1.9.1 source pin | `BUILD_EXIT=0`; `dist/FreeVNC-Server-aarch64.AppImage` 52,992,520 bytes + `.sha256` `771a4c6a…`; `file`/`readelf` AArch64; local signing test PASS; clean-container/CI check pending in N2/PROD-11 |
-| N2 | Commit/push N1; create `v0.4.0-test.2`; run release workflow; verify run conclusion/published assets/signatures from a clean machine | P0 | Engineer/release | 0.5 d | N1; repo GPG secrets or keyless decision | Workflow conclusion success; `.asc`/`.sha256`/release assets; `gpg --verify` + `sha256sum -c`; if auth/secrets unavailable, report unverified, not success |
-| N3 | Configure real GPG key/secrets (offline/secure host; protected GitHub environment) or decide keyless attestation; run test-tag publish; verify signature/checksum | P0 | Owner/release | 0.5 d + ops | N2; signing runbook | Repo secrets/environment; test-tag release; verified signature; no unsigned release |
+| N2 | Commit/push N1; create final tag; run keyless release workflow; verify run conclusion/published assets/attestations from a clean machine | P0 | Engineer/release | 0.5 d | N1; keyless decision | Workflow conclusion success; release assets; `gh attestation verify` + `sha256sum -c`; if auth unavailable, report unverified, not success |
+| N3 | Keyless attestation decision; run final-tag publish; verify attestation/checksum from a clean machine | P0 | Owner/release | 0.5 d + ops | N2; keyless runbook | Release published with attestations; `gh attestation verify` + `sha256sum -c`; no GPG secrets required |
 | N4 | Run full suite/clean checks/scans on the final commit; update testing report/ledger | P0 | Engineer | 1 d | N1/N2 | `SUITE_EXIT=0`; clean checks; scans; report matches reality |
 | N5 | Manual matrix/performance/fuzz/remediation (PROD-11/12/13/14) | P0/P1 | QA/engineer | 12–20 d | Real desktops/QA access (owner/blocked); build fix | Matrix/evidence/remediation/known limitations; no open P0 findings |
 | N6 | Docs/support/UX/rehearsal/rollback (PROD-15–18) | P1/P0 | Engineer/support | 4–7 d | Final build/release | Docs/support runbook/templates; rehearsal/rollback pass |
@@ -134,12 +134,9 @@ not required for a production release of the current feature set.
   uploads logs on failure; branch protection/required checks are a repository setting.
   Acceptance: green on a PR with the full suite; required check enforced.
 - **PROD-07 — Release workflow** (P0, 2–3 d, workflow added; not yet run).
-  `.github/workflows/release.yml` on `v*`: builds x86_64/arm64, runs the x86_64 clean-container check, runs license/SBOM checks, GPG-signs AppImages + sha256, and creates the GitHub Release. It requires repository secrets `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; arm64 clean-container verification is tracked in PROD-11. `v0.4.0-test.1` was pushed and triggered the workflow, but the aarch64 build fails (`BUILD_EXIT=126`); the CI run result is unverified here (no GitHub auth; API 403 rate limit), and the publish job needs the repo secrets. Acceptance: `v0.4.0-test.2` produces signed artifacts and a verified release; unsigned builds are rejected. If auth/secrets are unavailable, report the run/publish unverified rather than inferred success.
-- **PROD-08 — Signing key management** (P0, 0.5 d + ops, runbook added; key/secrets pending).
-  `docs/SIGNING_RUNBOOK.md` covers offline key generation, backup/revocation certificates,
-  GitHub `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE` secrets and environment scoping, signing/
-  verification commands, rotation, compromise response, troubleshooting, and the keyless
-  attestation caveat. A local ephemeral test key/script is prepared (`/tmp/freevnc-test-release`, test-only, public key + clean-keyring verification); it is not the release key. Remaining: generate/store the real key, configure the GitHub secrets/environment, run a test-tag release, and verify the published signature/checksum. Acceptance: documented runbook and a verified test-release signature; key/secrets owner action.
+  `.github/workflows/release.yml` on `v*`: builds x86_64/arm64, runs clean-container checks, runs license/SBOM checks, attests AppImages with keyless GitHub provenance, verifies attestations, and creates the GitHub Release with AppImages + sha256. It requires no GPG secrets. arm64 clean-container verification is tracked in PROD-11. Acceptance: the final tag produces attested artifacts and a verified release; builds without attestations are rejected. If CI auth is unavailable, report the run/publish unverified rather than inferred success.
+- **PROD-08 — Keyless signing/attestation** (P0, 0.5 d + ops, runbook updated; keyless decision).
+  `docs/SIGNING_RUNBOOK.md` documents keyless GitHub artifact attestation (`actions/attest-build-provenance@v2`), `gh attestation verify`, SHA-256 verification, optional supplemental GPG, rotation/compromise response, and troubleshooting. No GPG secrets are required. A local ephemeral test key/script is prepared (`/tmp/freevnc-test-release`, test-only, public key + clean-keyring verification) for optional supplemental signing. Remaining: run the final-tag release workflow, verify attestations/checksums from a clean machine, and update the release ledger. Acceptance: documented runbook and a verified keyless published release; no GPG secrets required.
 - **PROD-09 — Distribution/update channels** (P1, 2–5 d, planned).
   AppImage both arches; decide deb/rpm/flatpak/systemd; update mechanism (manual/zsync/update
   info); mirrors; download/verify instructions. Acceptance: users can install, update, and
@@ -204,7 +201,7 @@ not required for a production release of the current feature set.
 1. Freeze scope; bump version; write changelog/release notes; tag `vX.Y.Z` (test tags `v0.4.0-test.N`).
 2. N1 aarch64 build fix verified (`BUILD_EXIT=0`; artifact/sha/AppImage AArch64; local signing test PASS); build x86_64 and aarch64 AppImages from the pinned Dockerfile; run the full suite (PASS), the fixed aarch64 clean-container check, and `v0.4.0-test.2`/CI publish verification.
 3. Run clean-container checks (x86_64; arm64 per PROD-11/N1); license/SBOM/scan checks.
-4. GPG-sign artifacts + sha256; verify signatures on a clean machine. Local ephemeral-key signing is a test, not the published release.
+4. Attest artifacts keyless + sha256; verify attestations/checksums on a clean machine. Local ephemeral-key signing is optional/supplemental, not the published release.
 5. Publish GitHub Release with AppImages, checksums, signatures, SBOM, notes/source offer; verify the workflow conclusion and published assets/signatures from a clean machine. If GitHub auth/secrets are unavailable, report unverified, not success.
 6. Verify install/start/stop/smoke from the released artifacts as a non-root user.
 7. Announce; monitor issues/crashes; keep rollback artifacts and a rollback runbook.
@@ -215,7 +212,7 @@ not required for a production release of the current feature set.
 |---|---|---|
 | Core/UI/tunnel/file-drop tests | Docker full suite | Green (62/22/25 + integrations; 37 fuzz) |
 | x86_64 build/clean-container/AppImage | `tests/integration_appimage.py` | Final build `BUILD_EXIT=0` (54,422,008 B; sha `a3cc6b82…`); clean-container 5/5 PASS after the inbox-permission fix; full suite `SUITE_EXIT=0`; gitleaks clean. CI v0.4.0-test.2 failed on the x86_64 build (`vncpasswd` not found) with publish skipped; final workflow forces `REBUILD=1`; CI re-run/publish pending |
-| arm64 build/clean-container/CI | Docker/CI | Build passed: `BUILD_EXIT=0`; AppImage AArch64, sha `771a4c6a…`; local signing test PASS. Clean-container check parameterized (`APPIMAGE`/`CLEAN_PLATFORM`) and added to the release workflow; local fixed-test run in progress (buildx/binfmt + absolute AppImage path; final aarch64 clean-container evidence pending), CI/publish pending (N2/PROD-11) |
+| arm64 build/clean-container/CI | Docker/CI | Build passed: `BUILD_EXIT=0`; AppImage AArch64, sha `bbc7deb8…`; local signing test PASS. Clean-container check uses unsquashfs extraction (avoids AppImage runtime exec under qemu); fixed test running; CI/publish pending under keyless attestation (N2/PROD-11) |
 | GNOME/KDE portal/keyring | Real desktop | Planned/manual (unverified) |
 | Real-compositor Wayland | Real desktop | Planned/manual (unverified) |
 | Non-Debian AppImage/distros | Container/QA | Planned (unverified) |
@@ -228,12 +225,13 @@ not required for a production release of the current feature set.
 
 - Manual test environments (GNOME/KDE, real compositors, non-Debian) are the long pole; schedule
   QA early. aarch64 builds/tests may need QEMU/emulation or native hardware.
-- GPG key management and signing secrets must be decided before the first release; unsigned
+- Keyless GitHub artifact attestation is the release signing/trust decision; GPG is optional
+  supplemental; no repo GPG secrets are required. Unsigned
   releases are not production.
 - GPL compliance requires the license/source offer and a source bundle/offer for the patched
   TigerVNC binaries; legal review recommended.
 - appimagetool/TigerVNC/rathole must stay pinned; upstream changes require a deliberate rebuild.
-- Resolved: aarch64 appimagetool static-pie/qemu execution via source/CMake build + `squashfs-tools` (N1; artifact/sha/signing test PASS); aarch64 clean-container check parameterized/fixed (buildx/binfmt, absolute AppImage path) and added to the release workflow (local/CI run pending). Remaining risks: missing repo GPG secrets/keyless decision (N2/N3); manual real-desktop/QA access (N5); GPL source offer/source bundle; pinned builds/reproducibility.
+- Resolved: aarch64 appimagetool static-pie/qemu execution via source/CMake build + `squashfs-tools` (N1; artifact/sha/signing test PASS); aarch64 clean-container check uses unsquashfs extraction and is running; keyless artifact attestation is the release decision (N2/N3); remaining risks: local/CI aarch64 clean-container evidence (N2/PROD-11); manual real-desktop/QA access (N5); GPL source offer/source bundle; pinned builds/reproducibility.
 - Decisions: see the Decisions table above; owner approval required for signing key/secrets, support/SLA, distribution formats, and any commercial/legal terms. M5 is a separate track and is not required for the current-feature production release.
 
 ## Feature-complete 1.0 (M5) tracks

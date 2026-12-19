@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -68,10 +70,14 @@ jobs:
             dist/FreeVNC-Server-${{ matrix.arch }}.AppImage.sha256
 
   publish:
-    name: Sign and publish release
+    name: Attest and publish release (keyless)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -79,26 +85,17 @@ jobs:
           path: dist
           pattern: FreeVNC-Server-*
           merge-multiple: true
-      - name: Check signing secret
+      - name: Attest build provenance (keyless)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.AppImage
+      - name: Verify attestations
         env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        run: |
-          if [ -z "$GPG_PRIVATE_KEY" ]; then
-            echo "GPG_PRIVATE_KEY secret is required for signed releases" >&2
-            exit 1
-          fi
-      - name: Import signer and sign artifacts
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
           for f in dist/*.AppImage; do
-            gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
-              --detach-sign --armor "$f"
-            sha256sum "$f" > "$f.sha256"
-            gpg --batch --verify "$f.asc" "$f"
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY"
           done
       - name: Create GitHub Release
         env:
@@ -106,5 +103,5 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" \
-            dist/*.AppImage dist/*.AppImage.asc dist/*.AppImage.sha256 \
+            dist/*.AppImage dist/*.AppImage.sha256 \
             --verify-tag --generate-notes --title "FreeVNC Server $GITHUB_REF_NAME"

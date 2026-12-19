@@ -40,7 +40,7 @@ FD_TOKEN = "appimage-fd-token"
 CLEAN_DOCKERFILE = """\
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-    xvfb xauth xdotool python3 && rm -rf /var/lib/apt/lists/*
+    xvfb xauth xdotool python3 squashfs-tools && rm -rf /var/lib/apt/lists/*
 """
 
 
@@ -152,10 +152,21 @@ def main() -> int:
         assert "GNU GENERAL PUBLIC LICENSE" in (licenses / "TIGERVNC-LICENCE.txt").read_text(errors="ignore")
         print("PASS AppImage bundles TigerVNC GPL license, source offer, and third-party notice", flush=True)
 
+    if CLEAN_PLATFORM:
+        # Do not execute the AppImage runtime in the target container (some
+        # type2 runtimes fail under qemu); extract the embedded squashfs instead.
+        extraction = (
+            "cd /tmp && OFFSET=$(grep -abo 'hsqs' /app/FreeVNC-Server.AppImage | tail -1 | cut -d: -f1) && "
+            "unsquashfs -o \"$OFFSET\" /app/FreeVNC-Server.AppImage /tmp/squashfs-root >/tmp/extract.log 2>&1; "
+        )
+    else:
+        extraction = (
+            "cd /tmp && /app/FreeVNC-Server.AppImage --appimage-extract >/tmp/extract.log 2>&1; "
+        )
     command = (
         "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac >/tmp/xvfb.log 2>&1 & "
         "sleep 1; "
-        "cd /tmp && /app/FreeVNC-Server.AppImage --appimage-extract >/tmp/extract.log 2>&1; "
+        + extraction +
         "export FREEVNC_BIN_DIR=/tmp/squashfs-root/usr/bin FREEVNC_BUNDLED=1 "
         "LD_LIBRARY_PATH=/tmp/squashfs-root/usr/lib/freevnc "
         "DISPLAY=:99 FREEVNC_CONFIG_DIR=/config HOME=/tmp; "
