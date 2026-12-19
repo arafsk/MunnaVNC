@@ -170,8 +170,9 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   6.22.3, appimagetool 1.9.1, and the Debian bookworm base are pinned.
 - Earlier builds differed (158d0a5f… vs 91bf90ae… vs 658aee6f…) because of
   `base_library.zip` entry order/timestamps and AppDir mtimes; fixed as above.
-- Remaining: post-commit/aarch64 rebuild verification, version/build metadata, and
-  provenance/attestation attached to releases (PROD-05/07/08).
+- Remaining: aarch64 rebuild verification, version/build metadata, and
+  provenance/attestation attached to releases (post-commit x86_64 rebuild verified:
+  d72f779a…; PROD-05/07/08).
 
 ## Not yet verified in this prototype
 

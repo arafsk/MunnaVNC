@@ -61,8 +61,8 @@ endpoint receives TUS uploads.
 - Release signing/CI runs are pending; unsigned builds are not accepted for production.
 - Reproducibility achieved for the same source/tag/toolchain: SOURCE_DATE_EPOCH from
   v0.4.0 (1797540285), sorted `base_library.zip` entries, and normalized AppDir mtimes;
-  two builds match (d72f779a…). Remaining: post-commit/aarch64 rebuild and release
-  provenance/attestation (PROD-05/07/08).
+  two builds match (d72f779a…). Remaining: aarch64 rebuild and release
+  provenance/attestation (post-commit x86_64 rebuild verified; PROD-05/07/08).
 
 ## Follow-ups
 

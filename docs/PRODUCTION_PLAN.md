@@ -69,7 +69,7 @@ not required for a production release of the current feature set.
   findings and a second-engineer review/remediation log remain. Acceptance: review report,
   remediation log, published policy.
 - **PROD-05 — Reproducibility/attestation** (P1, 1–2 d, achieved for same source/tag;
-  post-commit/aarch64/attestation pending).
+  aarch64/attestation pending; post-commit x86_64 rebuild verified).
   Two consecutive builds with SOURCE_DATE_EPOCH from v0.4.0 (1797540285), sorted
   `base_library.zip` entry order, and normalized AppDir mtimes are identical:
   SHA-256 d72f779a7d4049afa02d26cc21f113861e5800ef7d0766b6c3932e3aecefbdbd.
