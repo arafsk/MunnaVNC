@@ -174,7 +174,7 @@ def main() -> int:
         "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac >/tmp/xvfb.log 2>&1 & "
         "sleep 1; "
         + extraction +
-        "export PATH=/usr/bin:/bin FREEVNC_BIN_DIR=/tmp/squashfs-root/usr/bin FREEVNC_BUNDLED=1 "
+        "export PATH=/usr/bin:/bin FREEVNC_BIN_DIR=/usr/bin FREEVNC_BUNDLED=1 "
         "LD_LIBRARY_PATH=/tmp/squashfs-root/usr/lib/freevnc "
         "DISPLAY=:99 FREEVNC_CONFIG_DIR=/config HOME=/tmp; "
         "/tmp/squashfs-root/usr/bin/freevnc-server/freevnc-server --headless --port 5900 >/tmp/app.log 2>&1 & "
