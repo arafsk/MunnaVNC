@@ -58,19 +58,24 @@ not required for a production release of the current feature set.
   `ci.yml` now runs a `security` job: Syft SPDX SBOM (`anchore/sbom-action`), Trivy 0.77.0
   filesystem scan (vuln+secret, HIGH/CRITICAL, unfixed ignored, exit 1), gitleaks with
   `gitleaks.toml` (test/docs allowlist), and pip-audit on `requirements-audit.txt`
-  (PyInstaller 6.22.3). Local Trivy fs scan is clean. Remaining: GitHub run, per-arch/AppImage
-  and builder-image scans, SBOM attachment to releases, and findings triage (some covered by
-  PROD-05). Acceptance: scan job green on a PR; artifacts attached; exceptions reviewed.
+  (PyInstaller 6.22.3). Local Trivy fs scan is clean; gitleaks 8.30.1 scans the repo with
+  the allowlist and reports no leaks; pip-audit reports no known vulnerabilities for the
+  pinned build tool. Remaining: GitHub run, per-arch/AppImage and builder-image scans,
+  SBOM attachment to releases, and findings triage (some covered by PROD-05). Acceptance: scan job green on a PR; artifacts attached; exceptions reviewed.
 - **PROD-04 — Security review and disclosure** (P0, 3–5 d, threat-model draft added; validation pending).
   `docs/SECURITY_REVIEW.md` now has the asset/trust-boundary map, T-01…T-12 mitigations,
   residual risks, review checklist, and follow-ups. Vulnerability disclosure policy/SLA and
   the targeted endpoint/tunnel/auth/TLS/engine-patch review are still to write; fuzz/manual
   findings and a second-engineer review/remediation log remain. Acceptance: review report,
   remediation log, published policy.
-- **PROD-05 — Reproducibility/attestation** (P1, 1–2 d, planned).
-  Pin apt versions/snapshot or record the lockfile; rebuild twice and compare hashes (or
-  document why bit-for-bit is not achieved); add build provenance/attestation; version/build
-  metadata. Acceptance: documented reproducibility result and provenance artifact.
+- **PROD-05 — Reproducibility/attestation** (P1, 1–2 d, partial: rebuild check done; mismatch).
+  Two rebuilds produced different SHA-256 (158d0a5fceb8d7c111e9e68c9a4901d7ad6f7fe7d7cafe299e639f74c8ee7cfb
+  vs 91bf90aea78c27a547a5af7fad63cbaa33ff71d0230155ceaf8b87a56a3e6cc0), so bit-for-bit
+  reproducibility is not yet achieved. Remaining: identify sources (appimagetool/PyInstaller
+  timestamps/build IDs), add SOURCE_DATE_EPOCH/reproducible flags if feasible or document
+  nondeterminism; add build provenance/attestation; version/build metadata. Acceptance:
+  documented result and either matching rebuilds or an explicit nondeterminism rationale;
+  provenance/attestation attached to releases.
 
 ## M2 — CI/CD, signing, publishing (P0)
 
@@ -102,15 +107,16 @@ not required for a production release of the current feature set.
 
 ## M3 — Verification closure (P0)
 
-- **PROD-11 — Manual verification matrix** (P0, 5–10 d, environment-bound, planned).
-  Cover: GNOME/KDE Wayland portal consent; real Secret Service/keyring; real-compositor Wayland
-  capture/input (not headless Sway); non-Debian distro AppImage; aarch64 clean build/test;
-  AppImage runtime path (AppImageLauncher/`--appimage-extract-and-run`), non-root install,
-  desktop entry/autostart/uninstall; upgrade/downgrade/config migration; PAM detection on
-  target distros; manual ufw/firewalld commands; non-TigerVNC clipboard clients (Remmina/
-  RealVNC); real viewer upload through the tunnel. Fix/document every result; update
-  TESTING_REPORT and the known-limitation register. Acceptance: matrix complete with real
-  pass/fail evidence, no unknown production blockers.
+- **PROD-11 — Manual verification matrix** (P0, 5–10 d, environment-bound; matrix/checklist added, execution pending).
+  `docs/PRODUCTION_VERIFICATION.md` defines the environment matrix (M-01…M-13), feature smoke
+  checklist, evidence/sign-off, and known gaps. Cover: GNOME/KDE Wayland portal consent; real
+  Secret Service/keyring; real-compositor Wayland capture/input (not headless Sway); non-Debian
+  distro AppImage; aarch64 clean build/test; AppImage runtime path (AppImageLauncher/
+  `--appimage-extract-and-run`), non-root install, desktop entry/autostart/uninstall;
+  upgrade/downgrade/config migration; PAM detection on target distros; manual ufw/firewalld
+  commands; non-TigerVNC clipboard clients (Remmina/RealVNC); real viewer upload through the
+  tunnel. Fix/document every result; update TESTING_REPORT and the known-limitation register.
+  Acceptance: matrix complete with real pass/fail evidence, no unknown production blockers.
 - **PROD-12 — Performance/stability** (P0, 3–5 d, planned).
   Large file uploads, many simultaneous clients, long sessions, soak (e.g., 8 h), CPU/memory,
   tunnel throughput, crash recovery. Acceptance: baselines documented; no regressions; soak
