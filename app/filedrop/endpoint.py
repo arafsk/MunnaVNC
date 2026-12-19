@@ -74,13 +74,32 @@ class FileDropEndpoint:
 
     def handle_offers(self, payload: dict) -> dict:
         results = []
-        for entry in payload.get("files") or []:
-            name = str(entry.get("name") or "")
-            size = int(entry.get("size") or 0)
-            sha = str(entry.get("sha256") or "").lower()
-            if len(sha) != 64 or any(ch not in HEX_DIGITS for ch in sha):
+        files = payload.get("files")
+        if files is None:
+            files = []
+        if not isinstance(files, list):
+            files = []
+        for entry in files:
+            if not isinstance(entry, dict):
+                results.append({"result": "reject", "reason": "Invalid file entry"})
+                continue
+            name = entry.get("name")
+            size = entry.get("size")
+            sha = entry.get("sha256")
+            if not isinstance(name, str):
+                results.append({"result": "reject", "reason": "Invalid file name"})
+                continue
+            if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+                results.append({"result": "reject", "reason": "Invalid file size"})
+                continue
+            if (
+                not isinstance(sha, str)
+                or len(sha) != 64
+                or any(ch not in HEX_DIGITS for ch in sha.lower())
+            ):
                 results.append({"result": "reject", "reason": "Invalid file checksum"})
                 continue
+            sha = sha.lower()
             if self.store.known(sha):
                 results.append({"result": "known"})
                 continue
@@ -100,11 +119,14 @@ class FileDropEndpoint:
                     "upload": {"url": f"files/{upload.id}", "token": self.token},
                 }
             )
-        links = [
+        links = payload.get("links")
+        if not isinstance(links, list):
+            links = []
+        link_results = [
             {"result": "reject", "reason": "Link drops are not supported"}
-            for _ in payload.get("links") or []
+            for _ in links
         ]
-        return {"files": results, "links": links}
+        return {"files": results, "links": link_results}
 
 
 class _Server(ThreadingHTTPServer):
@@ -118,6 +140,9 @@ class _Server(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 30
+    max_offers_bytes = 1024 * 1024
+    max_offers_files = 1000
 
     @property
     def endpoint(self) -> FileDropEndpoint:
@@ -128,6 +153,40 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
         return self.headers.get("Authorization", "") == f"Bearer {self.endpoint.token}"
+
+    def _content_length(self, max_size: int) -> int | None:
+        raw = self.headers.get("Content-Length")
+        if raw is None:
+            self.close_connection = True
+            self._send_json(411, {"error": "length required"})
+            return None
+        try:
+            length = int(raw)
+        except ValueError:
+            self.close_connection = True
+            self._send_json(400, {"error": "invalid content-length"})
+            return None
+        if length < 0:
+            self.close_connection = True
+            self._send_json(400, {"error": "invalid content-length"})
+            return None
+        if length > max_size:
+            self.close_connection = True
+            self._send_json(413, {"error": "payload too large"})
+            return None
+        return length
+
+    def _read_exact(self, length: int) -> bytes | None:
+        try:
+            data = self.rfile.read(length)
+        except OSError:
+            self.close_connection = True
+            return None
+        if len(data) != length:
+            self.close_connection = True
+            self._send_json(400, {"error": "truncated body"})
+            return None
+        return data
 
     def _send_json(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -159,13 +218,46 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.rstrip("/") != "/offers":
             self._send_json(404, {"error": "not found"})
             return
+        length = self._content_length(self.max_offers_bytes)
+        if length is None:
+            return
+        if length == 0:
+            self.close_connection = True
+            self._send_json(400, {"error": "empty body"})
+            return
+        data = self._read_exact(length)
+        if data is None:
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = json.loads(self.rfile.read(length) or b"{}")
+            payload = json.loads(data)
         except (ValueError, json.JSONDecodeError):
             self._send_json(400, {"error": "invalid json"})
             return
-        self._send_json(200, self.endpoint.handle_offers(payload))
+        if not isinstance(payload, dict):
+            self._send_json(400, {"error": "invalid json"})
+            return
+        files = payload.get("files")
+        if files is None:
+            files = []
+        if not isinstance(files, list):
+            self._send_json(400, {"error": "invalid files"})
+            return
+        if len(files) > self.max_offers_files:
+            self._send_json(413, {"error": "too many files"})
+            return
+        links = payload.get("links")
+        if links is None:
+            links = []
+        if not isinstance(links, list):
+            self._send_json(400, {"error": "invalid links"})
+            return
+        try:
+            result = self.endpoint.handle_offers(payload)
+        except Exception:
+            log.exception("file-drop offer failed")
+            self._send_json(500, {"error": "internal error"})
+            return
+        self._send_json(200, result)
 
     def do_HEAD(self) -> None:
         if not self._authorized():
@@ -194,8 +286,12 @@ class _Handler(BaseHTTPRequestHandler):
         if upload_id is None:
             self._send_json(404, {"error": "not found"})
             return
-        length = int(self.headers.get("Content-Length", "0"))
-        data = self.rfile.read(length) if length else b""
+        length = self._content_length(self.endpoint.store.max_file)
+        if length is None:
+            return
+        data = self._read_exact(length)
+        if data is None:
+            return
         upload, offset, error = self.endpoint.store.append(upload_id, data)
         if error == "hash":
             self._send_tus(460, offset)
@@ -205,6 +301,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if error == "unknown":
             self._send_tus(404, offset)
+            return
+        if error == "io":
+            log.exception("file-drop storage error")
+            self._send_json(500, {"error": "storage error"})
             return
         if upload is None:
             self._send_tus(404, offset)

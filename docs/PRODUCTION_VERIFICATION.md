@@ -12,6 +12,7 @@ owner, workaround, and risk acceptance.
 |---|---|---|---|
 | Core unit tests | `python3 -m unittest tests/test_core.py -v` | 62 pass | JUnit/summary log |
 | Full Linux suite | `REBUILD=1 ./scripts/test_linux.sh` | `SUITE_EXIT=0`, all core/UI/integration pass | `/tmp/full-suite-*.log` |
+| File-drop fuzz/robustness | `python3 -m unittest tests.test_filedrop tests.test_filedrop_fuzz -v` (in the full suite) | 34 pass (25 unit + 9 fuzz); no 5xx/hang, caps/symlinks/permissions/cleanup | `/tmp/full-suite-fuzz9.log` |
 | AppImage build | `REBUILD=1 ./packaging/build_appimage.sh` | exit 0, ~52 MB, SHA-256 recorded | build log + `sha256sum` |
 | AppImage clean check | `python3 tests/integration_appimage.py` | 5 PASS (licenses, engine, endpoint, draft upload) | check log |
 | Security scans | Trivy fs, gitleaks 8.30.1, pip-audit | no HIGH/CRITICAL vulns, no leaks, no known vulns in pinned tool | scan logs |
@@ -19,7 +20,9 @@ owner, workaround, and risk acceptance.
 | Signing dry run | test tag with GPG secrets | `.asc`/`.sha256`, verify passes, release assets | release notes/log |
 
 Known current results: full suite `SUITE_EXIT=0`; clean check 5 PASS; Trivy fs clean;
-gitleaks no leaks; pip-audit clean. Reproducibility: with SOURCE_DATE_EPOCH from the
+gitleaks no leaks; pip-audit clean. File-drop/fuzz: 34 tests OK (25 unit + 9 fuzz),
+including malformed HTTP, pending max_total, filename/symlink, permissions/cleanup,
+and concurrency cases. Reproducibility: with SOURCE_DATE_EPOCH from the
 latest tag (v0.4.0, 1797540285), sorted `base_library.zip` entries, and normalized AppDir
 mtimes, two consecutive builds are identical (SHA-256
 d72f779a7d4049afa02d26cc21f113861e5800ef7d0766b6c3932e3aecefbdbd); the clean check is

@@ -24,6 +24,9 @@ python3 -m unittest discover -s tests -p 'test_core.py' -v
 echo "==> UI smoke tests"
 python3 -m unittest tests/test_ui_smoke.py -v
 
+echo "==> File-drop unit + fuzz tests (deterministic, seeded)"
+python3 -m unittest tests.test_filedrop tests.test_filedrop_fuzz -v
+
 echo "==> Headless CLI smoke test (--headless --port 5914 --listen localhost)"
 rm -rf /tmp/freevnc-headless-home && mkdir -p /tmp/freevnc-headless-home
 env \

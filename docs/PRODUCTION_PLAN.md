@@ -10,14 +10,16 @@ one-way file drop, shipped as signed AppImages for x86_64 and aarch64, with CI, 
 E2E, license/SBOM/compliance, documentation, support processes, a rehearsed release/rollback,
 and known limitations stated explicitly.
 
-Current state (main @ 8350677, clean, synced): 62 core / 22 tunnel / 25 UI tests plus all
-integrations pass; x86_64 AppImage builds and passes the clean-container file-drop check
-(4 PASS); tunnel and file-drop E2E pass; X11 clipboard round-trip passes. Gaps: no CI/release
-pipeline or signing/update info; only x86_64 in `dist/`; TigerVNC GPL license/source offer is
-not in `packaging/licenses/`; Dockerfile base/TigerVNC/rathole/appimagetool are not pinned;
-no SBOM/scans; several manual verification gaps (GNOME/KDE, keyring, non-Debian, aarch64,
-AppImage runtime, upgrades, performance/fuzz/security audit); Wayland clipboard, viewer-driven
-drops, and roadmap features remain.
+Current state (main @ fuzz/hardening commits, ahead of origin, clean): 62 core / 22 tunnel /
+25 UI tests plus all integrations pass; 25 file-drop unit and 9 seeded fuzz tests pass
+locally, and the Linux suite now includes them. x86_64 AppImage builds and passes the
+clean-container file-drop check (4 PASS); tunnel and file-drop E2E pass; X11 clipboard
+round-trip passes. Gaps: no CI/release pipeline or signing/update info; only x86_64 in
+`dist/`; TigerVNC GPL license/source offer is not in `packaging/licenses/`; Dockerfile
+base/TigerVNC/rathole/appimagetool are not pinned; no SBOM/scans; several manual verification
+gaps (GNOME/KDE, keyring, non-Debian, aarch64, AppImage runtime, upgrades,
+performance/security audit with wire-level fuzzing and connection/rate limits still open);
+Wayland clipboard, viewer-driven drops, and roadmap features remain.
 
 ## Milestones
 
@@ -26,7 +28,7 @@ drops, and roadmap features remain.
 | M0 | Production plan & scope | This document; support matrix; decisions | 0.5 d | Done (draft; decisions pending) |
 | M1 | Compliance, supply chain, reproducible builds | Licenses/source offer, pinning, SBOM, scans, security review | 3–5 d | In progress |
 | M2 | CI/CD, signing, publishing | PR tests, build matrix, clean E2E, sign/publish, rollback | 3–5 d | In progress (workflows added; signing secrets/ops pending) |
-| M3 | Verification closure | Manual matrix, performance, fuzz/security audit, fixes | 12–20 d | Planned |
+| M3 | Verification closure | Manual matrix, performance, fuzz/security audit, fixes | 12–20 d | In progress (file-drop fuzz/robustness suite added; manual matrix/performance pending) |
 | M4 | Docs, support, UX, release rehearsal | Docs, in-app/accessibility/i18n, support ops, rehearsal | 4–7 d | Planned |
 | M5 | Feature-complete 1.0 | Wayland clipboard, viewer file drop, 12 roadmap tracks, v1.0 clients | Months (separate) | Planned |
 
@@ -126,10 +128,19 @@ not required for a production release of the current feature set.
   Large file uploads, many simultaneous clients, long sessions, soak (e.g., 8 h), CPU/memory,
   tunnel throughput, crash recovery. Acceptance: baselines documented; no regressions; soak
   clean.
-- **PROD-13 — Fuzz/robustness and hardening audit** (P0, 3–5 d, planned).
-  Malformed offers/TUS/TLS, huge headers, rate/abuse, symlink/TOCTOU, temp cleanup; TLS/auth
-  hardening review; secrets audit (config/log/exports); dependency CVEs. Acceptance: fuzz/
-  robustness suite, findings remediated, secrets scan clean.
+- **PROD-13 — Fuzz/robustness and hardening audit** (P0, 3–5 d, in progress).
+  File-drop offer/TUS/store fuzzing is implemented: a seeded deterministic harness
+  (`tests/test_filedrop_fuzz.py`, 100-iteration offer/upload campaign plus malformed HTTP,
+  filename/symlink, pending max_total, 0600/0700 modes, orphan cleanup, concurrency, and
+  store-operation fuzz), wired into `tests/integration_linux.sh`. Findings remediated:
+  pending uploads count against max_total (and the index total is recomputed on load),
+  malformed/absurd Content-Length and non-dict JSON return 400/411/413 instead of 500/hang,
+  unsafe names/oversized files are rejected, temps are 0600 in a 0700 directory with 0600
+  finals, orphan temps are cleaned on store construction, and a lock serializes index writes,
+  totals, and concurrent uploads. Remaining: TLS/engine patch fuzz, temp-dir symlink/TOCTOU,
+  connection/rate caps, wire-level/atheris/AFL campaigns, secrets audit, and dependency CVEs.
+  Acceptance: fuzz/robustness suite, findings remediated, secrets scan clean; residual items
+  tracked.
 - **PROD-14 — Remediate and document** (P0, 2–4 d, planned).
   Fix all P0 findings; update TESTING_REPORT with real outputs; maintain known limitations;
   produce go/no-go evidence. Acceptance: no open P0 findings; report matches reality.

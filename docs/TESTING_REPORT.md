@@ -174,6 +174,35 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   provenance/attestation attached to releases (post-commit x86_64 rebuild verified:
   d72f779a…; PROD-05/07/08).
 
+### 17. File-drop fuzzing and hardening (post-v0.6)
+
+- Commands: `python3 -m unittest tests.test_filedrop tests.test_filedrop_fuzz -v`
+  (wired into `tests/integration_linux.sh` after the UI smoke); full suite
+  `REBUILD=1 ./scripts/test_linux.sh`.
+- Result: 25 file-drop unit tests OK + 9 fuzz tests OK (34 total; the fuzz campaign is
+  ~5s). The final full-suite run reports `Ran 34 tests ... OK` in that block and
+  `SUITE_EXIT=0` / `==> All Linux tests passed` (`/tmp/full-suite-fuzz9.log`); the
+  earlier `REBUILD=1` run had 33 tests (25+8, before the symlink case was added) and
+  also exited 0.
+- Harness: seeded `0xF00D`; 100-iteration offer/upload campaign with mutations
+  (names/sizes/hashes/JSON types/links), malformed HTTP (invalid/absurd Content-Length,
+  non-dict JSON, methods/traversal IDs), filename/path hardening, pending max_total,
+  0600/0700 modes, orphan temp cleanup, symlink final names, concurrent HTTP/store
+  uploads, and store-operation fuzz. `FILEDROP_FUZZ_ITERATIONS` scales the campaign.
+- Findings fixed in `app/filedrop/tus.py` / `endpoint.py`:
+  - pending uploads count against max_total; the index total is recomputed on load;
+  - invalid/absurd Content-Length and non-dict JSON return 400/411/413 instead of
+    500/hang; offers cap body size/file count;
+  - unsafe names/oversized files are rejected; temps are 0600 in a 0700 directory with
+    0600 finals, orphan temps are cleaned on store construction, and a lock serializes
+    index writes/totals/concurrent uploads;
+  - symlink final names are collision-renamed (or replaced when dangling) without
+    following, leaving the target untouched.
+- Residual: no TLS/engine patch fuzz or wire-level atheris/AFL campaign; no
+  connection/rate cap (thread-per-connection, 30s idle timeout, body/total caps);
+  temp-dir symlink/TOCTOU if the save folder is attacker-writable. Tracked in
+  PROD-13/SECURITY_REVIEW.
+
 ## Not yet verified in this prototype
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
