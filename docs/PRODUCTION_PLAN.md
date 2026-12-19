@@ -61,10 +61,12 @@ not required for a production release of the current feature set.
   (PyInstaller 6.22.3). Local Trivy fs scan is clean. Remaining: GitHub run, per-arch/AppImage
   and builder-image scans, SBOM attachment to releases, and findings triage (some covered by
   PROD-05). Acceptance: scan job green on a PR; artifacts attached; exceptions reviewed.
-- **PROD-04 — Security review and disclosure** (P0, 3–5 d, planned).
-  Threat model + targeted review of the file-drop endpoint, tunnel, auth/TLS, and engine patch;
-  vulnerability disclosure policy/SLA; remediate findings. Acceptance: review report, remediation
-  log, published policy.
+- **PROD-04 — Security review and disclosure** (P0, 3–5 d, threat-model draft added; validation pending).
+  `docs/SECURITY_REVIEW.md` now has the asset/trust-boundary map, T-01…T-12 mitigations,
+  residual risks, review checklist, and follow-ups. Vulnerability disclosure policy/SLA and
+  the targeted endpoint/tunnel/auth/TLS/engine-patch review are still to write; fuzz/manual
+  findings and a second-engineer review/remediation log remain. Acceptance: review report,
+  remediation log, published policy.
 - **PROD-05 — Reproducibility/attestation** (P1, 1–2 d, planned).
   Pin apt versions/snapshot or record the lockfile; rebuild twice and compare hashes (or
   document why bit-for-bit is not achieved); add build provenance/attestation; version/build
