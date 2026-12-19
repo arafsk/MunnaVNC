@@ -75,7 +75,9 @@ def _start_headless_tunnel(config: ConfigStore) -> tunnel_mod.TunnelProcess | No
         return None
     proc = tunnel_mod.TunnelProcess(config.dir)
     try:
-        client_path, _ = tunnel_mod.write_tunnel_configs(cfg, config.dir / "tunnel")
+        client_path, _ = tunnel_mod.write_tunnel_configs(
+            cfg, config.dir / "tunnel", config.filedrop_config()
+        )
         proc.start(cfg, client_path)
     except (RuntimeError, OSError) as exc:
         print(f"Tunnel error: {exc}", file=sys.stderr, flush=True)

@@ -326,6 +326,55 @@ class TestEngine(FakeVncPasswdMixin, unittest.TestCase):
         self.assertIn("-X509Cert", cmd)
         self.assertIn("-rfbport", cmd)
 
+    def test_build_command_tunneled_filedrop_announces_public_url(self):
+        store = self._make_store()
+        store.set("port", 5900)
+        store.save_filedrop(
+            {
+                "enabled": True,
+                "port": 5902,
+                "target_dir": str(self.tmp / "inbox"),
+                "policy": "auto",
+                "token": "fd-token-123",
+            }
+        )
+        store.save_tunnel_config(
+            config.TunnelConfig(
+                enabled=True,
+                server_host="relay.example.com",
+                server_port=2333,
+                public_port=5901,
+                transport="noise",
+                token="tok-test-123",
+                vnc_port=5900,
+                file_port=5992,
+            )
+        )
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            cmd = eng.build_command(FakeSession())
+        value = cmd[cmd.index("-FileDropEndpoint") + 1]
+        self.assertEqual(value, "https://relay.example.com:5992/ fd-token-123")
+        self.assertNotIn("samehost", value)
+
+    def test_build_command_local_filedrop_uses_samehost(self):
+        store = self._make_store()
+        store.set("port", 5900)
+        store.save_filedrop(
+            {
+                "enabled": True,
+                "port": 5902,
+                "target_dir": str(self.tmp / "inbox"),
+                "policy": "auto",
+                "token": "fd-token-123",
+            }
+        )
+        eng = engine.ServerEngine(store)
+        with mock.patch.object(engine, "find_binary", side_effect=lambda n: f"/usr/bin/{n}"):
+            cmd = eng.build_command(FakeSession())
+        value = cmd[cmd.index("-FileDropEndpoint") + 1]
+        self.assertEqual(value, "samehost https://127.0.0.1:5902/ fd-token-123")
+
     def test_build_command_system_auth(self):
         store = self._make_store()
         store.set("auth_mode", "system")

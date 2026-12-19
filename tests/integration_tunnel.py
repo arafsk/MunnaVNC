@@ -26,7 +26,9 @@ sys.path.insert(0, str(ROOT))
 from app import tunnel as tunnel_mod  # noqa: E402
 from app.config import ConfigStore  # noqa: E402
 from app.engine import ServerEngine, detect_session  # noqa: E402
+from app.filedrop.endpoint import FileDropEndpoint  # noqa: E402
 from app.network import port_available  # noqa: E402
+from tests.draft_client import DraftClient, entry_for_path  # noqa: E402
 
 
 def free_port(preferred: int) -> int:
@@ -105,6 +107,35 @@ def main() -> int:
     store.set_master_password("TestPass")
     assert store.master_auth_scheme() == "vnc"
 
+    fd_port = free_port(5902)
+    fd_file_port = free_port(5992)
+    fd_target = tmp / "filedrop-inbox"
+    fd_target.mkdir()
+    fd_token = "tunnel-fd-token"
+    store.save_filedrop(
+        {
+            "enabled": True,
+            "port": fd_port,
+            "target_dir": str(fd_target),
+            "policy": "auto",
+            "token": fd_token,
+        }
+    )
+    store.ensure_filedrop_cert()
+    endpoint = FileDropEndpoint(
+        {
+            "port": fd_port,
+            "bind_host": "127.0.0.1",
+            "target_dir": str(fd_target),
+            "policy": "auto",
+            "token": fd_token,
+            "cert_path": str(store.tls_dir / "filedrop-cert.pem"),
+            "key_path": str(store.tls_dir / "filedrop-key.pem"),
+        }
+    )
+    endpoint.start()
+    print(f"PASS local file-drop endpoint listening on {fd_port}", flush=True)
+
     control_port = free_port(2333)
     public_port = free_port(5991)
     vnc_port = 5912
@@ -116,9 +147,19 @@ def main() -> int:
         public_port=public_port,
         transport="noise",
         vnc_port=vnc_port,
+        file_port=fd_file_port,
     )
     cfg.ensure_keys(rathole)
-    client_path, server_path = tunnel_mod.write_tunnel_configs(cfg, tmp / "tunnel")
+    filedrop_cfg = {
+        "enabled": True,
+        "port": fd_port,
+        "target_dir": str(fd_target),
+        "policy": "auto",
+        "token": fd_token,
+    }
+    client_path, server_path = tunnel_mod.write_tunnel_configs(
+        cfg, tmp / "tunnel", filedrop_cfg
+    )
 
     eng = ServerEngine(store)
     port = eng.start()
@@ -181,7 +222,21 @@ def main() -> int:
         wait_until_port(vnc_port, timeout=10)
         run_viewer(public_port, store.password_file, mode="connected")
         print("PASS tunnel stays up with engine down and recovers after restart", flush=True)
+
+        # File drop through the tunnel: upload via the public file port.
+        source = tmp / "tunnel-filedrop.txt"
+        source.write_bytes(b"through the tunnel file service\n")
+        client = DraftClient("127.0.0.1", 1)
+        client.endpoint_url = f"https://127.0.0.1:{fd_file_port}/"
+        client.token = fd_token
+        response = client.send_offers([entry_for_path(source)])
+        entry = response["files"][0]
+        assert entry["result"] == "accept", entry
+        client.upload_tus(source, entry["upload"]["url"])
+        assert (fd_target / "tunnel-filedrop.txt").read_bytes() == source.read_bytes()
+        print("PASS file drop uploads through the tunnel public URL", flush=True)
     finally:
+        endpoint.stop()
         tunnel_proc.stop()
         server_proc.terminate()
         try:

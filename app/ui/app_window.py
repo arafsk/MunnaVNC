@@ -612,6 +612,18 @@ class MainWindow(Gtk.Window):
         form.pack_start(grid_row, False, False, 0)
 
         grid_row = make_row(10)
+        grid_row.pack_start(make_label("File drop public port:", "body"), False, False, 0)
+        self.tun_file_spin = Gtk.SpinButton.new_with_range(0, 65535, 1)
+        self.tun_file_spin.set_width_chars(7)
+        self.tun_file_spin.set_value(tunnel_mod.DEFAULT_FILE_PORT)
+        self.tun_file_spin.set_tooltip_text(
+            "Public port for the file-drop service when file drop is enabled and a tunnel is active "
+            "(0 = 5902 default)"
+        )
+        grid_row.pack_start(self.tun_file_spin, False, False, 0)
+        form.pack_start(grid_row, False, False, 0)
+
+        grid_row = make_row(10)
         grid_row.pack_start(make_label("Transport:", "body"), False, False, 0)
         self.tun_transport_combo = Gtk.ComboBoxText.new()
         self.tun_transport_combo.append("noise", "Noise (encrypted, recommended)")
@@ -645,7 +657,9 @@ class MainWindow(Gtk.Window):
             make_label(
                 "The exported server.toml contains the tunnel's server private key — "
                 "copy it to the VPS over SSH only, never over plain channels. "
-                "The tunnel carries raw TCP; VNC TLS (TLSVnc/TLSPlain) stays end-to-end.",
+                "The tunnel carries raw TCP; VNC TLS (TLSVnc/TLSPlain) stays end-to-end. "
+                "When file drop is enabled, the exported configs also include a "
+                "file-drop service on the public file port.",
                 "muted",
                 wrap=True,
             ),
@@ -683,12 +697,26 @@ class MainWindow(Gtk.Window):
         cfg.server_host = self._dynamic["tun_host_entry"].get_text().strip()
         cfg.server_port = int(self._dynamic["tun_ctrl_spin"].get_value())
         cfg.public_port = int(self._dynamic["tun_pub_spin"].get_value())
+        cfg.file_port = int(self.tun_file_spin.get_value())
         cfg.transport = (
             "noise"
             if self._dynamic["tun_transport_combo"].get_active_id() == "noise"
             else "tcp"
         )
         return cfg
+
+    def _sync_tunnel_widgets(self) -> None:
+        cfg = self.config.tunnel_config()
+        self._updating = True
+        try:
+            self.tun_host_entry.set_text(cfg.server_host)
+            self.tun_ctrl_spin.set_value(cfg.server_port)
+            self.tun_pub_spin.set_value(cfg.public_port)
+            self.tun_file_spin.set_value(cfg.file_port or tunnel_mod.DEFAULT_FILE_PORT)
+            self.tun_transport_combo.set_active_id(cfg.transport)
+            self.tunnel_toggle.set_active(cfg.enabled)
+        finally:
+            self._updating = False
 
     def apply_tunnel_settings(self) -> None:
         cfg = self._collect_tunnel_cfg()
@@ -738,7 +766,10 @@ class MainWindow(Gtk.Window):
             self.refresh()
             return False
         try:
-            client_path, _ = tunnel_mod.write_tunnel_configs(cfg, self.config.dir / "tunnel")
+            filedrop = self.config.filedrop_config()
+            client_path, _ = tunnel_mod.write_tunnel_configs(
+                cfg, self.config.dir / "tunnel", filedrop
+            )
             self.tunnel_proc.start(cfg, client_path)
         except (RuntimeError, OSError) as exc:
             self.tunnel_proc.last_error = str(exc)
@@ -1082,8 +1113,9 @@ class MainWindow(Gtk.Window):
 
     def _build_vps_export_dialog(self) -> Gtk.Dialog:
         cfg = self.config.tunnel_config()
+        filedrop = self.config.filedrop_config()
         try:
-            tunnel_mod.write_tunnel_configs(cfg, self.config.dir / "tunnel")
+            tunnel_mod.write_tunnel_configs(cfg, self.config.dir / "tunnel", filedrop)
         except OSError:
             pass
         dialog = Gtk.Dialog(title="Export VPS setup", transient_for=self, modal=True)
@@ -1106,14 +1138,14 @@ class MainWindow(Gtk.Window):
         server_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         server_box.pack_start(make_label("server.toml (runs on the VPS)", "dialog-title"), False, False, 0)
         server_box.pack_start(
-            self._readonly_text_view(tunnel_mod.build_server_config(cfg)), True, True, 0
+            self._readonly_text_view(tunnel_mod.build_server_config(cfg, filedrop)), True, True, 0
         )
         server_row = make_row(8)
         server_row.pack_start(
             make_button(
                 "Copy server.toml",
                 "secondary",
-                lambda: self.copy_text(tunnel_mod.build_server_config(cfg), "server.toml"),
+                lambda: self.copy_text(tunnel_mod.build_server_config(cfg, filedrop), "server.toml"),
             ),
             False,
             False,
@@ -1785,6 +1817,7 @@ class MainWindow(Gtk.Window):
             self.refresh_firewall()
         if key == "connection":
             self._sync_filedrop_widgets()
+            self._sync_tunnel_widgets()
         self.refresh()
         self._update_filedrop_ui()
 

@@ -120,7 +120,7 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   - PASS draft client uploads through patched engine (SHA-256 file lands in inbox)
   - PASS client without the encoding gets no announcement
 - Patch behaviour: both engines expose a `FileDropEndpoint` parameter (`[samehost ]URL TOKEN`, empty withdraws); when a client declares `0x46445031` in SetEncodings the server sends a zero-sized framebuffer rectangle with the draft-1 payload. The value is captured once, so endpoint changes take effect on restart/reconnect.
-- Wiring: `app/engine.py` `build_command()` appends `-FileDropEndpoint "samehost https://127.0.0.1:<port>/ <token>"` when file drop is enabled and a token exists. The tunnel public-port swap (announce the public URL when a tunnel exposes the file service) is Task 6.
+- Wiring: `app/engine.py` `build_command()` appends `-FileDropEndpoint "samehost https://127.0.0.1:<port>/ <token>"` when file drop is enabled and no tunnel exposes the file service; with an enabled tunnel and `file_port`, it announces `https://<server_host>:<file_port>/ <token>` (no SameHost). The tunnel configs gain a second `file-drop` service (server bind 0.0.0.0:<file_port, default 5902>; client local 127.0.0.1:<filedrop port>) only when file drop is enabled; without a filedrop config the configs stay single-service. The tunnel card has a file-drop public port field, the export includes the second service, and headless tunnel start writes the configs with the filedrop config.
 
 ### 13. File drop UI and headless lifecycle (v0.6 Task 5)
 
@@ -132,6 +132,16 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - UI: the Connection page has a File drop card (enable switch, endpoint URL + bearer token, port, policy Auto/Ask, save folder, Save/Start/Stop/Refresh received, received-file list, and an explicit notice that stock viewers connect but do not support file drop). Start/stop/auto-start-with-engine and stop-on-engine-stop/window-close are wired; `ask` policy shows an Approve/Reject dialog from the UI thread (the upload handler blocks until answered); headless mode starts/stops the endpoint and creates the save folder.
 - Test doubles: `FakeFileDrop` in `tests/test_ui_smoke.py` mirrors `FileDropController`; `_collect_texts` now includes Gtk.Label text.
 
+### 14. Tunnel file-drop service (v0.6 Task 6)
+
+- Command: `REBUILD=1 ./scripts/test_linux.sh` in the Docker tester image.
+- Result: 62 core tests OK (including 2 new engine command cases: tunneled file drop announces `https://relay.example.com:5992/ fd-token-123` with no `samehost`; local file drop still uses `samehost https://127.0.0.1:5902/ ...`), 22 tunnel tests OK (including 6 new config cases: client/server get `file-drop` services with the right local/public addresses, file port defaults to 5902, disabled file drop omits the service, written configs include it, and no filedrop arg still yields one service), 25 UI smoke OK, and all integrations OK, `==> All Linux tests passed` (SUITE_EXIT=0).
+- `tests/integration_tunnel.py` now runs a two-service tunnel (VNC on 5991 → 5912, file drop on 5992 → 127.0.0.1:<fd_port>) with a real local FileDropEndpoint and verifies:
+  - PASS local file-drop endpoint listening on 5902
+  - PASS file drop uploads through the tunnel public URL (draft client offers/uploads to `https://127.0.0.1:5992/`, file lands in the inbox)
+  - the existing vncviewer TLSVnc/wrong-password/auto-reconnect checks still pass with the extra service.
+- Implementation: `TunnelConfig.file_port` (0 → 5902 default) persisted in `config.json`; `build_client_config/build_server_config/write_tunnel_configs` take an optional filedrop dict and add the second service only when it is enabled and has a token; `engine.build_command` announces the public file URL (no SameHost) when the tunnel is enabled and `file_port` is set; the tunnel card exposes the public port and syncs saved values; the VPS export includes the second service; headless tunnel start writes configs with the filedrop config. The file service shares the tunnel token (the file token stays local), and the systemd unit still contains no token.
+
 ## Not yet verified in this prototype
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
@@ -142,5 +152,5 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
 - Wayland keyboard/pointer input injection under headless Sway (headless seat lacks a complete XKB keymap; capture/TLS/RFB path verified).
 - AppImage on non-Debian distros (Fedora/Arch/etc.).
 - PAM service availability across non-Debian distros (app detects `tigervnc`/`vnc`/`login`/`system-auth`).
-- Mesh network; file-transfer UI wiring is verified (endpoint, draft client, UI/headless lifecycle), but uploads through a tunnel public URL and real drag-and-drop in stock viewers remain unverified (Tasks 6–7; stock viewers do not drop by design); chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
+- Mesh network; file-transfer UI wiring is verified (endpoint, draft client, UI/headless lifecycle, and an upload through the tunnel public port), but a real viewer uploading through the tunnel (the announcement path is unit-tested, not viewer-driven) and stock-viewer drag-and-drop remain unverified (stock viewers do not drop by design); chat, annotation, audio, printing, recording, Code Connect, etc. (UI buttons open Coming Soon).
 - macOS Screen Sharing compatibility (targets TigerVNC Viewer first).

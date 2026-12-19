@@ -317,12 +317,15 @@ class ServerEngine:
                 )
         filedrop = self.config.filedrop_config()
         if filedrop["enabled"] and filedrop["token"]:
-            # Task 6: when a tunnel exposes the file service on a public port,
-            # announce that public URL instead of the local one with SameHost.
-            endpoint_url = f"https://127.0.0.1:{filedrop['port']}/"
-            cmd.extend(
-                ["-FileDropEndpoint", f"samehost {endpoint_url} {filedrop['token']}"]
-            )
+            tunnel = self.config.tunnel_config()
+            if tunnel.enabled and tunnel.file_port:
+                # The tunnel exposes the file service on a public port: announce
+                # that URL directly (no SameHost) so clients reach the VPS.
+                endpoint_url = f"https://{tunnel.server_host}:{tunnel.file_port}/"
+            else:
+                endpoint_url = f"https://127.0.0.1:{filedrop['port']}/"
+                endpoint_url = f"samehost {endpoint_url}"
+            cmd.extend(["-FileDropEndpoint", f"{endpoint_url} {filedrop['token']}"])
         cmd.extend(
             [
                 "-BlacklistThreshold",

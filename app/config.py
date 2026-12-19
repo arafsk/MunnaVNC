@@ -199,6 +199,7 @@ class ConfigStore:
             server_private_key=secrets.get("server_private_key") or None,
             server_public_key=secrets.get("server_public_key") or None,
             vnc_port=int(self.data.get("port", 5900)),
+            file_port=int(raw.get("file_port", 0)),
             auto_start=bool(raw.get("auto_start", True)),
         )
 
@@ -209,6 +210,7 @@ class ConfigStore:
             "server_host": cfg.server_host,
             "server_port": cfg.server_port,
             "public_port": cfg.public_port,
+            "file_port": cfg.file_port,
             "transport": cfg.transport,
             "auto_start": cfg.auto_start,
         }

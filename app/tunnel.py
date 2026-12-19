@@ -20,6 +20,8 @@ from typing import Callable
 from .paths import clean_subprocess_env, find_binary
 
 SERVICE_NAME = "freevnc"
+FILE_SERVICE_NAME = "file-drop"
+DEFAULT_FILE_PORT = 5902
 NOISE_PATTERN = "Noise_NK_25519_ChaChaPoly_BLAKE2s"
 DEFAULT_CONTROL_PORT = 2333
 DEFAULT_PUBLIC_PORT = 5901
@@ -85,6 +87,7 @@ class TunnelConfig:
     server_private_key: str | None = None  # base64; exported in server.toml
     server_public_key: str | None = None  # base64; pinned by the client
     vnc_port: int = 5900
+    file_port: int = 0  # public port for the file-drop service (0 = 5902 default)
     auto_start: bool = True
 
     def ensure_keys(self, binary: str | None = None) -> None:
@@ -96,7 +99,7 @@ class TunnelConfig:
                 self.server_private_key, self.server_public_key = generate_noise_keypair(binary)
 
 
-def build_client_config(cfg: TunnelConfig) -> str:
+def build_client_config(cfg: TunnelConfig, filedrop: dict | None = None) -> str:
     """Render the client-side TOML (app machine). Contains no server private key."""
     if cfg.transport == "noise":
         if not cfg.server_public_key:
@@ -126,10 +129,20 @@ def build_client_config(cfg: TunnelConfig) -> str:
         f'local_addr = "127.0.0.1:{cfg.vnc_port}"',
         "",
     ]
+    if filedrop and filedrop.get("enabled") and filedrop.get("token"):
+        lines.extend(
+            [
+                "",
+                f"[client.services.{FILE_SERVICE_NAME}]",
+                'type = "tcp"',
+                f'token = "{cfg.token}"',
+                f'local_addr = "127.0.0.1:{filedrop["port"]}"',
+            ]
+        )
     return "\n".join(lines)
 
 
-def build_server_config(cfg: TunnelConfig) -> str:
+def build_server_config(cfg: TunnelConfig, filedrop: dict | None = None) -> str:
     """Render the VPS-side TOML (user copies this to their server)."""
     if cfg.transport == "noise":
         if not cfg.server_private_key:
@@ -158,6 +171,16 @@ def build_server_config(cfg: TunnelConfig) -> str:
         f'bind_addr = "0.0.0.0:{cfg.public_port}"',
         "",
     ]
+    if filedrop and filedrop.get("enabled") and filedrop.get("token"):
+        lines.extend(
+            [
+                "",
+                f"[server.services.{FILE_SERVICE_NAME}]",
+                'type = "tcp"',
+                f'token = "{cfg.token}"',
+                f'bind_addr = "0.0.0.0:{cfg.file_port or DEFAULT_FILE_PORT}"',
+            ]
+        )
     return "\n".join(lines)
 
 
@@ -181,14 +204,18 @@ def build_systemd_unit(cfg: TunnelConfig) -> str:
     )
 
 
-def write_tunnel_configs(cfg: TunnelConfig, directory: str | Path) -> tuple[Path, Path]:
+def write_tunnel_configs(
+    cfg: TunnelConfig,
+    directory: str | Path,
+    filedrop: dict | None = None,
+) -> tuple[Path, Path]:
     """Write client.toml and server.toml into `directory`; returns their paths."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     client_path = directory / "client.toml"
     server_path = directory / "server.toml"
-    client_path.write_text(build_client_config(cfg), encoding="utf-8")
-    server_path.write_text(build_server_config(cfg), encoding="utf-8")
+    client_path.write_text(build_client_config(cfg, filedrop), encoding="utf-8")
+    server_path.write_text(build_server_config(cfg, filedrop), encoding="utf-8")
     try:
         os.chmod(client_path, 0o600)
         os.chmod(server_path, 0o600)
@@ -353,8 +380,10 @@ class TunnelProcess:
 
 __all__ = [
     "SERVICE_NAME",
+    "FILE_SERVICE_NAME",
     "DEFAULT_CONTROL_PORT",
     "DEFAULT_PUBLIC_PORT",
+    "DEFAULT_FILE_PORT",
     "TunnelConfig",
     "TunnelProcess",
     "build_client_config",

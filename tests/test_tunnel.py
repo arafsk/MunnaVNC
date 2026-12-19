@@ -103,6 +103,72 @@ class TunnelConfigGenerationTests(unittest.TestCase):
             tunnel.build_client_config(cfg)
 
 
+class FiledropTunnelServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.filedrop = {"enabled": True, "port": 5902, "token": "fd-token-123"}
+
+    def _cfg(self, file_port: int = 5992) -> tunnel.TunnelConfig:
+        return tunnel.TunnelConfig(
+            enabled=True,
+            server_host="relay.example.com",
+            server_port=2333,
+            public_port=5901,
+            transport="noise",
+            token="tok-test-123",
+            server_private_key=_b64(),
+            server_public_key=_b64(),
+            vnc_port=5900,
+            file_port=file_port,
+        )
+
+    def test_client_config_has_vnc_and_file_services(self) -> None:
+        client = tunnel.build_client_config(self._cfg(), self.filedrop)
+        self.assertIn(f"[client.services.{tunnel.SERVICE_NAME}]", client)
+        self.assertIn(f"[client.services.{tunnel.FILE_SERVICE_NAME}]", client)
+        self.assertIn("local_addr = \"127.0.0.1:5900\"", client)
+        self.assertIn("local_addr = \"127.0.0.1:5902\"", client)
+        # The file service shares the tunnel token; the file token stays local.
+        self.assertNotIn("fd-token-123", client)
+
+    def test_server_config_has_vnc_and_file_services(self) -> None:
+        server = tunnel.build_server_config(self._cfg(), self.filedrop)
+        self.assertIn(f"[server.services.{tunnel.SERVICE_NAME}]", server)
+        self.assertIn(f"[server.services.{tunnel.FILE_SERVICE_NAME}]", server)
+        self.assertIn("bind_addr = \"0.0.0.0:5901\"", server)
+        self.assertIn("bind_addr = \"0.0.0.0:5992\"", server)
+        self.assertNotIn("fd-token-123", server)
+
+    def test_file_port_defaults_to_5902(self) -> None:
+        cfg = self._cfg(file_port=0)
+        self.assertIn("local_addr = \"127.0.0.1:5902\"", tunnel.build_client_config(cfg, self.filedrop))
+        self.assertIn("bind_addr = \"0.0.0.0:5902\"", tunnel.build_server_config(cfg, self.filedrop))
+
+    def test_disabled_filedrop_omits_file_service(self) -> None:
+        disabled = {"enabled": False, "port": 5902, "token": "fd-token-123"}
+        client = tunnel.build_client_config(self._cfg(), disabled)
+        server = tunnel.build_server_config(self._cfg(), disabled)
+        self.assertNotIn(tunnel.FILE_SERVICE_NAME, client)
+        self.assertNotIn(tunnel.FILE_SERVICE_NAME, server)
+        self.assertIn(tunnel.SERVICE_NAME, client)
+        self.assertIn(tunnel.SERVICE_NAME, server)
+
+    def test_write_tunnel_configs_includes_file_service(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            client_path, server_path = tunnel.write_tunnel_configs(
+                self._cfg(), tmp, self.filedrop
+            )
+            self.assertIn(tunnel.FILE_SERVICE_NAME, client_path.read_text())
+            self.assertIn(tunnel.FILE_SERVICE_NAME, server_path.read_text())
+            self.assertIn("127.0.0.1:5902", client_path.read_text())
+            self.assertIn("0.0.0.0:5992", server_path.read_text())
+
+    def test_no_filedrop_argument_still_single_service(self) -> None:
+        client = tunnel.build_client_config(self._cfg())
+        server = tunnel.build_server_config(self._cfg())
+        self.assertNotIn(tunnel.FILE_SERVICE_NAME, client)
+        self.assertNotIn(tunnel.FILE_SERVICE_NAME, server)
+
+
 class TunnelProcessTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
