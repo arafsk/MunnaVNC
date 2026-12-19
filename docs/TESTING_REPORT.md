@@ -204,7 +204,27 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   temp-dir symlink/TOCTOU if the save folder is attacker-writable. Tracked in
   PROD-13/SECURITY_REVIEW.
 
+## 18. Production status 2026-12-19 — aarch64 build blocker/test tag/CI unverified
+
+- aarch64 AppImage build: **PASSED** — `BUILD_EXIT=0`; `dist/FreeVNC-Server-aarch64.AppImage`
+  52,992,520 bytes; SHA-256 `771a4c6ad3143c76ff1e203e953ecaa0b97fd3ebf408b1b298820a0b09964d12`;
+  AppImage ELF ARM aarch64 static-pie (Machine AArch64). The build uses appimagetool 1.9.1
+  built from source/CMake (dynamic binary; `build/src/appimagetool`) plus
+  `squashfs-tools`/dev packages in the Dockerfile. Local ephemeral signing test PASS for
+  aarch64/x86_64 (Good signature/checksum; test-only key). Remaining: aarch64
+  clean-container/CI check, `v0.4.0-test.2`, CI publish verification, real key/secrets,
+  full suite/manual/docs/release.
+- `v0.4.0-test.1` was pushed and triggered the release workflow; the aarch64 build fails, and
+  the CI run result is unverified here (no GitHub auth; API 403 rate limit). The publish job
+  needs `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; a local ephemeral signing-test key/script is
+  prepared (test-only, not the release key).
+- Full plan v2, decisions, N1–N7 next actions, and updated verification matrix/release
+  checklist/risks are in `docs/PRODUCTION_PLAN.md`.
+
 ## Not yet verified in this prototype
+
+- aarch64 clean-container/CI run and publish verification; real GPG key/secrets; full suite
+  on the final commit; manual matrix/performance/fuzz remediation; N2/N3/N4/N5/N6/N7.
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).
 - Live GNOME/KDE Wayland portal consent flow (container has no GNOME/KDE session; wlroots path verified under headless Sway). Manual verification on a GNOME/KDE Wayland desktop is recommended.

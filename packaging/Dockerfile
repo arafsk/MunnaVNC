@@ -13,6 +13,7 @@ RUN apt-get update -qq && apt-get install -y -qq \
     libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxrandr-dev libxtst-dev \
     libpixman-1-dev zlib1g-dev libjpeg-dev libpam0g-dev libgnutls28-dev \
     libglib2.0-dev libpipewire-0.3-dev uuid-dev libwayland-dev libxkbcommon-dev \
+    libgpgme-dev libgcrypt-dev libcurl4-openssl-dev squashfs-tools \
     wayland-protocols libcrypt-dev libsecret-tools \
     sway dbus xdg-desktop-portal xdg-desktop-portal-wlr >/dev/null
 

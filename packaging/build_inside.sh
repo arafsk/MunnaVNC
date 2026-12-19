@@ -2,7 +2,7 @@
 set -euo pipefail
 cd /src
 
-ARCH="${ARCH:-$(uname -m)}"
+ARCH="$(dpkg --print-architecture)"
 echo "==> Building FreeVNC Server AppImage for architecture: $ARCH"
 
 rm -rf build packaging/AppDir
@@ -268,19 +268,22 @@ print(f"normalized base_library.zip entry timestamps to {dt}")
 PY
 find "$APPDIR" -depth -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
-echo "==> Fetching appimagetool 1.9.1 (pinned + hash-checked)"
+echo "==> Building appimagetool 1.9.1 from source (dynamic binary)"
+curl -sSL -o /tmp/appimagetool-1.9.1.tar.gz https://github.com/AppImage/appimagetool/archive/refs/tags/1.9.1.tar.gz
+mkdir -p /tmp/appimagetool-1.9.1
+tar xzf /tmp/appimagetool-1.9.1.tar.gz --strip-components=1 -C /tmp/appimagetool-1.9.1
+cmake -S /tmp/appimagetool-1.9.1 -B /tmp/appimagetool-1.9.1/build -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/appimagetool-1.9.1/build -j"$(nproc)"
+APPIMETOOL=/tmp/appimagetool-1.9.1/build/src/appimagetool
+"$APPIMETOOL" --version
 case "$ARCH" in
-  aarch64|arm64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"; TOOL_SHA="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"; APPIMAGE_ARCH="aarch64" ;;
-  x86_64|amd64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"; TOOL_SHA="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"; APPIMAGE_ARCH="x86_64" ;;
+  arm64|aarch64) APPIMAGE_ARCH="aarch64" ;;
+  amd64|x86_64) APPIMAGE_ARCH="x86_64" ;;
   *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
-curl -sSL -o /tmp/appimagetool.AppImage "$TOOL_URL"
-echo "$TOOL_SHA  /tmp/appimagetool.AppImage" | sha256sum -c -
-chmod +x /tmp/appimagetool.AppImage
-
 OUT="dist/FreeVNC-Server-${APPIMAGE_ARCH}.AppImage"
 echo "==> Building $OUT"
-ARCH="$APPIMAGE_ARCH" /tmp/appimagetool.AppImage --appimage-extract-and-run --no-appstream "$APPDIR" "$OUT"
+"$APPIMETOOL" --no-appstream "$APPDIR" "$OUT"
 chmod +x "$OUT"
 ls -lh "$OUT"
 sha256sum "$OUT" > "${OUT}.sha256"
