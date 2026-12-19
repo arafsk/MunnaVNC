@@ -91,6 +91,14 @@
 - License notices button (shows TigerVNC GPL notice text).
 - Check for updates: Coming Soon.
 
+## File drop (draft-based upload)
+
+- The Connection page has a File drop card: enable switch, endpoint URL + bearer token, port, policy Auto/Ask, save folder, Save/Start/Stop/Refresh received, and the received-file list. A notice states that stock viewers connect but do not support file drop.
+- Auto-start with the engine (and stop with it / on window close) is wired; the `ask` policy shows an Approve/Reject dialog from the UI thread (the upload handler blocks until answered); headless mode starts/stops the endpoint and creates the save folder.
+- The UI never proxies VNC pixels or file data: the engine advertises the draft-1 `DesktopEndpoint` encoding and the app's HTTPS endpoint receives TUS uploads with SHA-256 verification. The endpoint has its own self-signed certificate (SANs for localhost/tunnel host), a bearer token, size/total limits, safe filenames and duplicate-by-digest handling.
+- The tunnel exposes the file service on a separate public port (default 5902) with the tunnel token; the tunnel configs gain a second `file-drop` service only when file drop is enabled and a token exists.
+- Test doubles: `FakeFileDrop` in `tests/test_ui_smoke.py` mirrors `FileDropController`; `_collect_texts` includes Gtk.Label text.
+
 ## Coming Soon dialog
 
 - Title: feature name

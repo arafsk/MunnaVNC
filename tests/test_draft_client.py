@@ -119,6 +119,37 @@ class DraftClientTests(unittest.TestCase):
         client.upload_tus(source, entry["upload"]["url"], chunk_size=4)
         self.assertEqual((self.inbox / "chunked.bin").read_bytes(), b"0123456789")
 
+    def test_vencrypt_tls_vnc_auth(self) -> None:
+        endpoint = self._start_endpoint()
+        endpoint_url = f"https://127.0.0.1:{endpoint.port}/"
+        fake = FakeDraftServer(
+            endpoint_url,
+            "test-token",
+            password="TestPass12",
+            cert_path=str(self.cert),
+            key_path=str(self.key),
+        ).start()
+        client = DraftClient("127.0.0.1", fake.port, password="TestPass12")
+        client.connect()
+        self.addCleanup(client.close)
+        url, token, flags = client.read_endpoint()
+        self.assertEqual((url, token), (endpoint_url, "test-token"))
+        self.assertEqual(flags, 0)
+
+    def test_vencrypt_wrong_password_rejected(self) -> None:
+        endpoint = self._start_endpoint()
+        fake = FakeDraftServer(
+            f"https://127.0.0.1:{endpoint.port}/",
+            "test-token",
+            password="TestPass12",
+            cert_path=str(self.cert),
+            key_path=str(self.key),
+        ).start()
+        client = DraftClient("127.0.0.1", fake.port, password="WrongPass8")
+        with self.assertRaises(RuntimeError):
+            client.connect()
+        client.close()
+
 
 if __name__ == "__main__":
     unittest.main()

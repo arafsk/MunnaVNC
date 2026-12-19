@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..paths import clean_subprocess_env
+from ..paths import clean_subprocess_env, find_binary
 
 _DAYS = "3650"
 _CN = "FreeVNC File Drop"
@@ -84,7 +84,7 @@ def make_endpoint_cert(
     cert_path = Path(cert_path)
     key_path = Path(key_path)
     cert_path.parent.mkdir(parents=True, exist_ok=True)
-    openssl = shutil.which("openssl")
+    openssl = find_binary("openssl")
     if not openssl:
         raise RuntimeError("openssl not found. Install openssl or bundle it in the AppImage.")
     cmd = [

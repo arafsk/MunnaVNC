@@ -142,6 +142,19 @@ Fresh `debian:bookworm` containers with no Python/GTK/TigerVNC server installed 
   - the existing vncviewer TLSVnc/wrong-password/auto-reconnect checks still pass with the extra service.
 - Implementation: `TunnelConfig.file_port` (0 → 5902 default) persisted in `config.json`; `build_client_config/build_server_config/write_tunnel_configs` take an optional filedrop dict and add the second service only when it is enabled and has a token; `engine.build_command` announces the public file URL (no SameHost) when the tunnel is enabled and `file_port` is set; the tunnel card exposes the public port and syncs saved values; the VPS export includes the second service; headless tunnel start writes configs with the filedrop config. The file service shares the tunnel token (the file token stays local), and the systemd unit still contains no token.
 
+### 15. Packaging, docs, full suite (v0.6 Task 7)
+
+- Commands: `REBUILD=1 ./scripts/test_linux.sh` and `python3 tests/integration_appimage.py` (clean container).
+- Result: full suite exit 0 with `==> All Linux tests passed` — 62 core tests OK, 22 tunnel tests OK, 25 UI smoke OK, all integrations OK (SUITE_EXIT=0). The clean-container AppImage check passes:
+  - PASS AppImage starts the patched engine and file-drop endpoint in a clean container
+  - PASS AppImage bundles the patched engine and passes -FileDropEndpoint
+  - PASS AppImage file-drop endpoint listening inside the clean container
+  - PASS draft client uploads through the AppImage endpoint and the file lands
+- Packaging gaps found and fixed: the headless app did not ensure the endpoint certificate, so the clean-container headless run failed with `[Errno 2] No such file or directory` and exited; `_start_headless_filedrop` now creates the save folder and calls `config.ensure_filedrop_cert()`. `app/filedrop/cert.py` locates openssl through `find_binary()` (FREEVNC_BIN_DIR first, then PATH) so the AppImage's bundled `usr/bin/openssl` is used. The AppImage was rebuilt with `REBUILD=1 ./packaging/build_appimage.sh` (patched engines + bundled openssl/rathole/engines).
+- Test approach: the clean check extracts the AppImage and runs the bundled `usr/bin/freevnc-server/freevnc-server` directly with FREEVNC_BIN_DIR/FREEVNC_BUNDLED/LD_LIBRARY_PATH set (the AppImage runtime forks the app and the headless reparenting stop logic exits it), asserts the engine process cmdline contains `-FileDropEndpoint`, waits for the endpoint inside the container, and uploads with an in-container python3 draft client (`tests/appimage_upload_check.py`) to 127.0.0.1:5902 (the endpoint binds loopback), then checks the host-mounted inbox. The clean image includes python3 only for the test client; the app itself stays dependency-free.
+- Scope/limits: the real engine advertises VeNCrypt version 2 and the draft client's version-2 list flow is not exercised end-to-end, so the clean check verifies the packaged patched-engine parameter and the endpoint upload; the VNC upload with the patched engine is covered by `tests/integration_filedrop.py` (`-SecurityTypes None`) and `tests/integration_tunnel.py` (vncviewer TLSVnc). Stock viewers do not implement the draft encoding, so viewer-driven drops remain out of scope by design.
+- Docs/ledger: `docs/TESTING_REPORT.md` §15, new `File drop` section in `docs/UI_SPEC.md`, file transfer marked implemented in `docs/ROADMAP.md` v0.6, new `File-drop endpoint security` section in `docs/SECURITY.md`, and `.superpowers/sdd/2026-12-19-vnc-file-drop/progress.md` ledger with the Task 6/7 rulings.
+
 ## Not yet verified in this prototype
 
 - Live OS keyring integration on a real GNOME/KDE desktop with an unlocked Secret Service daemon (bundled `secret-tool`, store/lookup/reset/cache paths are unit-tested with mocks and gracefully fall back to 0600 config in headless containers).

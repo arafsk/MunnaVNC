@@ -71,12 +71,14 @@ class DraftClient:
         ssl_context: ssl.SSLContext | None = None,
         http_context: ssl.SSLContext | None = None,
         timeout: float = 10,
+        password: str | None = None,
     ):
         self.host = host
         self.port = port
         self.ssl_context = ssl_context
         self.http_context = http_context or ssl._create_unverified_context()
         self.timeout = timeout
+        self.password = password
         self.sock: socket.socket | None = None
         self.files = None
         self.pixel_format_bpp = 32
@@ -100,17 +102,39 @@ class DraftClient:
             raise RuntimeError(f"unsupported RFB version: {version!r}")
         ntypes = self._read_u8()
         types = [self._read_u8() for _ in range(ntypes)]
-        if 1 not in types:
-            raise RuntimeError(f"no None security type; got {types}")
-        self._sendall(b"\x01")
-        if self._read_u32() != 0:
-            raise RuntimeError("security authentication failed")
+        if self.password is not None and 19 in types:
+            self._authenticate_vencrypt(types)
+        elif 1 in types:
+            self._sendall(b"\x01")
+            if self._read_u32() != 0:
+                raise RuntimeError("security authentication failed")
+        else:
+            raise RuntimeError(f"no usable security type; got {types}")
         self._sendall(b"\x01")  # ClientInit: shared
         self._read_server_init()
         if declare_endpoint:
             self.set_encoding(DESKTOP_ENDPOINT_ENCODING)
         else:
             self.set_encoding(0)  # raw only: no endpoint announcement
+
+    def _authenticate_vencrypt(self, types: list[int]) -> None:
+        self._sendall(b"\x13")  # VeNCrypt
+        version = self._read_u16()
+        if version not in (2, 3):
+            raise RuntimeError(f"unsupported VeNCrypt version: {version}")
+        count = self._read_u8()
+        subtypes = [self._read_u16() for _ in range(count)]
+        tls_vnc = 0x0102
+        if tls_vnc not in subtypes:
+            raise RuntimeError(f"no TLSVnc subtype; got {subtypes}")
+        self._sendall(struct.pack(">H", tls_vnc))
+        context = self.ssl_context or ssl._create_unverified_context()
+        self.sock = context.wrap_socket(self.sock, server_hostname=self.host)
+        self.files = self.sock.makefile("rb")
+        password = self.password.encode("utf-8")[:8].ljust(8, b"\x00")
+        self._sendall(password)
+        if self._read_u32() != 0:
+            raise RuntimeError("VNC authentication failed")
 
     def close(self) -> None:
         for stream in (self.files, self.sock):
@@ -280,8 +304,19 @@ class DraftClient:
 class FakeDraftServer:
     """Minimal RFB server that announces a DesktopEndpoint rectangle."""
 
-    def __init__(self, endpoint_url: str, token: str, flags: int = 0):
+    def __init__(
+        self,
+        endpoint_url: str,
+        token: str,
+        flags: int = 0,
+        password: str | None = None,
+        cert_path: str | None = None,
+        key_path: str | None = None,
+    ):
         self.endpoint_url = endpoint_url
+        self.password = password
+        self.cert_path = cert_path
+        self.key_path = key_path
         self.payload = build_rect(endpoint_url, token, flags=flags)
         self.seen_encodings: list[int] = []
         self._socket = socket.socket()
@@ -300,6 +335,8 @@ class FakeDraftServer:
             self._handle(conn)
         except OSError:
             pass
+        except Exception as exc:  # noqa: BLE001 - surface fake-server bugs in tests
+            print(f"FAKE SERVER ERROR: {exc!r}", flush=True)
         finally:
             conn.close()
 
@@ -307,10 +344,28 @@ class FakeDraftServer:
         files = conn.makefile("rb")
         files.read(12)  # client version
         conn.sendall(b"RFB 003.008\n")
-        conn.sendall(bytes([1, 1]))  # one security type: None
-        if files.read(1) != b"\x01":
-            raise RuntimeError("client did not choose None security")
-        conn.sendall(struct.pack(">I", 0))  # security result
+        if self.password is not None:
+            conn.sendall(bytes([1, 19]))  # VeNCrypt only
+            if files.read(1) != b"\x13":
+                raise RuntimeError("client did not choose VeNCrypt")
+            conn.sendall(
+                struct.pack(">H", 3) + bytes([1]) + struct.pack(">H", 0x0102)
+            )
+            if files.read(2) != struct.pack(">H", 0x0102):
+                raise RuntimeError("client did not choose TLSVnc")
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(self.cert_path, self.key_path)
+            conn = context.wrap_socket(conn, server_side=True)
+            files = conn.makefile("rb")
+            if files.read(8) != self.password.encode("utf-8")[:8].ljust(8, b"\x00"):
+                conn.sendall(struct.pack(">I", 1))
+                return
+            conn.sendall(struct.pack(">I", 0))  # security result
+        else:
+            conn.sendall(bytes([1, 1]))  # one security type: None
+            if files.read(1) != b"\x01":
+                raise RuntimeError("client did not choose None security")
+            conn.sendall(struct.pack(">I", 0))  # security result
         files.read(1)  # ClientInit (shared)
         pixel_format = (
             bytes([32, 24, 0, 1])

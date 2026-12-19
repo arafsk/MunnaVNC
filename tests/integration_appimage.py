@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Clean-container AppImage check for the file-drop feature.
+
+Runs the built AppImage headless in a minimal Debian container (Xvfb/xauth only,
+no host Python/GTK/system TigerVNC), verifies the packaged patched engine
+received -FileDropEndpoint, and uploads a file through the app's file-drop
+endpoint with the draft client, checking it lands in the configured folder.
+
+Requires dist/FreeVNC-Server-x86_64.AppImage (run
+./packaging/build_appimage.sh first) and Docker.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from app.config import ConfigStore  # noqa: E402
+
+APPIMAGE = ROOT / "dist" / "FreeVNC-Server-x86_64.AppImage"
+CLEAN_IMAGE = "freevnc-clean"
+CONTAINER = "fv-appimage-test"
+MASTER_PASSWORD = "T7pass12"
+FD_TOKEN = "appimage-fd-token"
+
+CLEAN_DOCKERFILE = """\
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    xvfb xauth xdotool python3 && rm -rf /var/lib/apt/lists/*
+"""
+
+
+def port_open(port: int, timeout: float = 0.5) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(timeout)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def wait_port(port: int, timeout: float = 30.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if port_open(port):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def ensure_clean_image() -> None:
+    check = subprocess.run(
+        ["docker", "image", "inspect", CLEAN_IMAGE],
+        capture_output=True,
+    )
+    if check.returncode == 0:
+        probe = subprocess.run(
+            ["docker", "run", "--rm", CLEAN_IMAGE, "python3", "--version"],
+            capture_output=True,
+        )
+        if probe.returncode == 0:
+            return
+    print("Building clean test image (xvfb/xauth/xdotool/python3)...", flush=True)
+    subprocess.run(
+        ["docker", "build", "-t", CLEAN_IMAGE, "-"],
+        input=CLEAN_DOCKERFILE,
+        text=True,
+        check=True,
+    )
+
+
+def container_exec(*args: str) -> str:
+    result = subprocess.run(
+        ["docker", "exec", CONTAINER, *args],
+        capture_output=True,
+        text=True,
+    )
+    return (result.stdout + result.stderr)
+
+
+def main() -> int:
+    if not APPIMAGE.is_file():
+        print(f"missing {APPIMAGE}; run ./packaging/build_appimage.sh first", file=sys.stderr)
+        return 1
+    ensure_clean_image()
+    subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True)
+    for port in (5900, 5902):
+        deadline = time.time() + 10
+        while time.time() < deadline and port_open(port):
+            time.sleep(0.2)
+
+    tmp = Path(tempfile.mkdtemp(prefix="freevnc-appimage-"))
+    config_dir = tmp / "config"
+    config_dir.mkdir()
+    inbox = config_dir / "inbox"
+    inbox.mkdir()
+    store = ConfigStore(config_dir)
+    store.set("port", 5900)
+    store.set("listen_mode", "lan")
+    store.set_master_password(MASTER_PASSWORD)
+    store.save_filedrop(
+        {
+            "enabled": True,
+            "port": 5902,
+            "target_dir": "/config/inbox",
+            "policy": "auto",
+            "token": FD_TOKEN,
+        }
+    )
+
+    command = (
+        "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac >/tmp/xvfb.log 2>&1 & "
+        "sleep 1; "
+        "cd /tmp && /app/FreeVNC-Server.AppImage --appimage-extract >/tmp/extract.log 2>&1; "
+        "export FREEVNC_BIN_DIR=/tmp/squashfs-root/usr/bin FREEVNC_BUNDLED=1 "
+        "LD_LIBRARY_PATH=/tmp/squashfs-root/usr/lib/freevnc "
+        "DISPLAY=:99 FREEVNC_CONFIG_DIR=/config HOME=/tmp; "
+        "/tmp/squashfs-root/usr/bin/freevnc-server/freevnc-server --headless --port 5900 >/tmp/app.log 2>&1 & "
+        "sleep 3600"
+    )
+    proc = subprocess.Popen(
+        [
+            "docker",
+            "run",
+            "--name",
+            CONTAINER,
+            "-v",
+            f"{config_dir}:/config",
+            "-v",
+            f"{APPIMAGE}:/app/FreeVNC-Server.AppImage:ro",
+            "-v",
+            f"{ROOT}:/repo:ro",
+            "-p",
+            "127.0.0.1:5900:5900",
+            "-p",
+            "127.0.0.1:5902:5902",
+            CLEAN_IMAGE,
+            "bash",
+            "-lc",
+            command,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    success = False
+    try:
+        assert wait_port(5900, 30), "VNC port did not open"
+        assert wait_port(5902, 20), "file-drop port did not open"
+        print("PASS AppImage starts the patched engine and file-drop endpoint in a clean container", flush=True)
+
+        engine_cmd = container_exec(
+            "sh",
+            "-c",
+            "for f in /proc/[0-9]*/cmdline; do "
+            "tr '\\0' ' ' < \"$f\" 2>/dev/null | grep -q FileDropEndpoint && echo \"$f\"; done",
+        )
+        assert engine_cmd.strip(), "no engine process with -FileDropEndpoint"
+        print("PASS AppImage bundles the patched engine and passes -FileDropEndpoint", flush=True)
+
+        deadline = time.time() + 20
+        fd_ready = False
+        while time.time() < deadline:
+            probe = subprocess.run(
+                ["docker", "exec", CONTAINER, "bash", "-c",
+                 "timeout 2 bash -c '</dev/tcp/127.0.0.1/5902' 2>/dev/null"],
+                capture_output=True,
+            )
+            if probe.returncode == 0:
+                fd_ready = True
+                break
+            time.sleep(0.2)
+        assert fd_ready, "file-drop endpoint not listening inside the container"
+        print("PASS AppImage file-drop endpoint listening inside the clean container", flush=True)
+
+        upload = subprocess.run(
+            [
+                "docker",
+                "exec",
+                CONTAINER,
+                "python3",
+                "/repo/tests/appimage_upload_check.py",
+                FD_TOKEN,
+                "/config/inbox",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert upload.returncode == 0 and "PASS" in upload.stdout, upload.stdout + upload.stderr
+        assert (inbox / "appimage-upload.txt").read_bytes() == (
+            b"uploaded through the AppImage in a clean container\n"
+        )
+        print("PASS draft client uploads through the AppImage endpoint and the file lands", flush=True)
+        success = True
+        return 0
+    finally:
+        if not success:
+            print(
+                "app log:\n"
+                + container_exec("cat", "/tmp/app.log")[-4000:]
+                + "\nserver log:\n"
+                + container_exec("cat", "/config/server.log")[-4000:],
+                file=sys.stderr,
+            )
+        subprocess.run(["docker", "stop", "-t", "5", CONTAINER], capture_output=True)
+        subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
+        proc.wait(timeout=10)
+        if os.environ.get("KEEP_APPIMAGE_TEST"):
+            print(f"artifacts kept in {tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

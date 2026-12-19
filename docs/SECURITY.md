@@ -13,6 +13,14 @@
 - No cloud endpoints, accounts, telemetry, or third-party services contacted by the app.
 - Server error messages shown in UI; logs local only.
 
+## File-drop endpoint security
+
+- Separate HTTPS endpoint with its own self-signed certificate (SANs for localhost and the tunnel host); it never reuses the VNC certificate or its fingerprint flow. Clients must trust/compare the endpoint certificate out of band.
+- Bearer token required on every request (`Authorization: Bearer <token>`); the token is stored 0600 in the runtime config and is never written to logs, `server.toml`, or systemd units. When the tunnel exposes the service, the file service shares the tunnel token; the tunnel config exports contain no additional secret.
+- The endpoint binds loopback by default; LAN exposure happens only when the user enables it, and remote exposure goes through the tunnel public port. Treat the token as a bearer secret: anyone with it can upload into the configured folder.
+- Uploads are bounded by per-file and total size limits, verified against the client SHA-256 before commit, deduplicated by digest, written to temporary files with safe basenames (no path traversal), and the received list reflects completed uploads only.
+- The Python UI never proxies VNC pixels or file data through RFB; the engine announces the draft-1 endpoint and the app's endpoint is the side channel. The VNC master password, TLS certificate, and auth behavior are unchanged by this feature.
+
 ## Known limitations (be explicit with users)
 
 1. **Long master passwords need the bundled AppImage engines.** 1–8 characters uses classic VNC auth (`TLSVnc`, 8-byte limit). 9–128 characters uses `TLSPlain` with username `master` and requires the patched TigerVNC engines shipped in the AppImage (`FREEVNC_BUNDLED=1`); dev/system installs with unpatched TigerVNC reject >8-char master passwords at save/start. A custom auth proxy could remove the engine patch.

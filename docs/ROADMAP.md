@@ -37,7 +37,7 @@
 - Remaining from the original v0.5 idea: stable subdomain/port allocation, performance tuning and direct-vs-relay preference (still future work).
 
 ## v0.6 Viewer features / protocol extensions
-- File transfer, chat, annotation, remote printing, audio, screen recording
+- File transfer (draft-based drag/drop upload): headless lifecycle, UI card, SHA-256 verified TUS uploads, tunnel file service, and AppImage clean-container verification. Chat, annotation, remote printing, audio, screen recording, multi-monitor selection, Code Connect-style guest codes, and the rest remain future work.
 - Multi-monitor selection (X11 geometry + Wayland portal display selection), session features
 - Code Connect-style one-time guest codes (requires relay service)
 

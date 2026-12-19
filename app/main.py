@@ -105,6 +105,15 @@ def _start_headless_filedrop(config: ConfigStore) -> filedrop_mod.FileDropContro
             flush=True,
         )
         return None
+    try:
+        config.ensure_filedrop_cert()
+    except OSError as exc:
+        print(
+            f"File drop error: cannot create endpoint certificate: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
     controller = filedrop_mod.FileDropController()
     if not controller.start(cfg):
         print(f"File drop error: {controller.last_error}", file=sys.stderr, flush=True)
