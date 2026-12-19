@@ -1,4 +1,4 @@
-FROM debian:bookworm
+FROM debian:bookworm@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -21,6 +21,7 @@ RUN apt-get update -qq && apt-get install -y -qq \
 # TLSPlain master-password hash validator.
 COPY patches/ /tmp/build-patches/
 RUN git clone --depth 1 --branch v1.16.2 https://github.com/TigerVNC/tigervnc.git /tmp/tigervnc && \
+    test "$(git -C /tmp/tigervnc rev-parse HEAD)" = "b555312d70d7ff017f866649a7e7167af4eb8fca" && \
     python3 /tmp/build-patches/w0vncserver-no-keyboard.py /tmp/tigervnc && \
     python3 /tmp/build-patches/freevnc-auth-validator.py /tmp/tigervnc && \
     python3 /tmp/build-patches/filedrop-announcement.py /tmp/tigervnc && \
@@ -40,11 +41,12 @@ RUN python3 -m pip install --break-system-packages -q pyinstaller
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) asset="rathole-x86_64-unknown-linux-gnu.zip" ;; \
-      arm64) asset="rathole-aarch64-unknown-linux-musl.zip" ;; \
+      amd64) asset="rathole-x86_64-unknown-linux-gnu.zip"; rathole_sha="3e7d0d0f365120cd3cd351d147d1a12ee960c8068b464d4dd533a3821873b80e" ;; \
+      arm64) asset="rathole-aarch64-unknown-linux-musl.zip"; rathole_sha="fa4a6fc63d86f8f1faa7c103a845e4715ce79a048455c0eec897b27237576564" ;; \
       *) echo "Unsupported arch: $arch"; exit 1 ;; \
     esac; \
     curl -sSL -o /tmp/rathole.zip "https://github.com/rathole-org/rathole/releases/download/v0.5.0/${asset}"; \
+    echo "$rathole_sha  /tmp/rathole.zip" | sha256sum -c -; \
     python3 -c "import zipfile; zipfile.ZipFile('/tmp/rathole.zip').extractall('/tmp/rathole')"; \
     install -m 0755 "$(find /tmp/rathole -type f -name rathole | head -1)" /usr/local/bin/rathole; \
     /usr/local/bin/rathole --version >/dev/null; \

@@ -114,6 +114,20 @@ def main() -> int:
         }
     )
 
+    extract_root = tmp / "extract"
+    extract_root.mkdir()
+    subprocess.run([str(APPIMAGE), "--appimage-extract"], cwd=extract_root, check=True)
+    licenses = extract_root / "squashfs-root/usr/share/freevnc/licenses"
+    for name in (
+        "TIGERVNC-LICENCE.txt",
+        "TIGERVNC-SOURCE-OFFER.txt",
+        "THIRD_PARTY_NOTICE.txt",
+        "RATHOLE-APACHE-2.0.txt",
+    ):
+        assert (licenses / name).is_file(), f"AppImage is missing {name}"
+    assert "GNU GENERAL PUBLIC LICENSE" in (licenses / "TIGERVNC-LICENCE.txt").read_text(errors="ignore")
+    print("PASS AppImage bundles TigerVNC GPL license, source offer, and third-party notice", flush=True)
+
     command = (
         "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac >/tmp/xvfb.log 2>&1 & "
         "sleep 1; "
@@ -162,6 +176,8 @@ def main() -> int:
         )
         assert engine_cmd.strip(), "no engine process with -FileDropEndpoint"
         print("PASS AppImage bundles the patched engine and passes -FileDropEndpoint", flush=True)
+
+        
 
         deadline = time.time() + 20
         fd_ready = False

@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Full Linux suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run full Linux suite
+        run: REBUILD=1 ./scripts/test_linux.sh
+
+  build:
+    name: Build AppImage (${{ matrix.arch }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: x86_64
+            clean_check: true
+          - platform: linux/arm64
+            arch: aarch64
+            clean_check: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up QEMU (arm64)
+        if: matrix.arch == 'aarch64'
+        uses: docker/setup-qemu-action@v3
+      - name: Build AppImage
+        run: |
+          if [ "${{ matrix.platform }}" = "linux/amd64" ]; then
+            ./packaging/build_appimage.sh
+          else
+            PLATFORM=linux/arm64 REBUILD=1 ./packaging/build_appimage.sh
+          fi
+      - name: Clean-container check (x86_64)
+        if: matrix.clean_check
+        run: python3 tests/integration_appimage.py
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeVNC-Server-${{ matrix.arch }}
+          path: |
+            dist/FreeVNC-Server-${{ matrix.arch }}.AppImage
+            dist/FreeVNC-Server-${{ matrix.arch }}.AppImage.sha256
+
+  publish:
+    name: Sign and publish release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: FreeVNC-Server-*
+          merge-multiple: true
+      - name: Check signing secret
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
+            echo "GPG_PRIVATE_KEY secret is required for signed releases" >&2
+            exit 1
+          fi
+      - name: Import signer and sign artifacts
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          for f in dist/*.AppImage; do
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+              --detach-sign --armor "$f"
+            sha256sum "$f" > "$f.sha256"
+            gpg --batch --verify "$f.asc" "$f"
+          done
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            dist/*.AppImage dist/*.AppImage.asc dist/*.AppImage.sha256 \
+            --verify-tag --generate-notes --title "FreeVNC Server $GITHUB_REF_NAME"

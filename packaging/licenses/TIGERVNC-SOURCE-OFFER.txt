@@ -1,0 +1,32 @@
+Corresponding source offer — TigerVNC 1.16.2 (GPL-2.0)
+=====================================================
+
+The FreeVNC Server AppImage bundles TigerVNC 1.16.2 engines:
+  x0vncserver, w0vncserver, vncpasswd
+
+Source
+------
+Upstream: https://github.com/TigerVNC/tigervnc
+Tag/commit: v1.16.2 / b555312d70d7ff017f866649a7e7167af4eb8fca
+Direct source: https://github.com/TigerVNC/tigervnc/tree/b555312d70d7ff017f866649a7e7167af4eb8fca
+
+Patches applied (in this repository):
+  packaging/patches/w0vncserver-no-keyboard.py
+  packaging/patches/freevnc-auth-validator.py
+  packaging/patches/filedrop-announcement.py
+
+Build:
+  packaging/Dockerfile and packaging/build_inside.sh (cmake flags, engine targets,
+  library closure, AppDir assembly).
+
+Corresponding source
+-------------------
+The corresponding source is the upstream commit above plus the three patch files and the
+build scripts in this repository. A source bundle (upstream tarball + patches + build
+scripts) is attached to production releases, and a written offer to provide the corresponding
+source on request (for three years) is provided with the distribution, as required by
+GPL-2.0. Requests can be made to the project contact listed in the release.
+
+If a build falls back to the distribution's X0tigervnc (TigerVNC 1.12.x) instead of the
+compiled 1.16.2 engine, that package's source and license also apply; production builds use
+the compiled 1.16.2 engines.

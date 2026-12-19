@@ -1,0 +1,42 @@
+Third-party notices — FreeVNC Server
+===================================
+
+Application code
+  FreeVNC Server (Python/GTK UI, engine integration, file-drop endpoint, tunnel).
+  License: the project license is being finalized for the production release; see
+  docs/PRODUCTION_PLAN.md (license decision) and the repository LICENSE when present.
+
+TigerVNC 1.16.2
+  x0vncserver, w0vncserver, vncpasswd (compiled from the v1.16.2 commit; see
+  TIGERVNC-LICENCE.txt and TIGERVNC-SOURCE-OFFER.txt). GPL-2.0.
+
+rathole 0.5.0
+  Tunnel client binary. Apache-2.0. See RATHOLE-APACHE-2.0.txt and
+  https://github.com/rathole-org/rathole
+
+OpenSSL
+  openssl binary/library used for certificate generation. Apache-2.0 (3.0) with
+  BSD-style exceptions; see https://github.com/openssl/openssl
+
+Libsecret / secret-tool
+  Optional OS keyring integration. LGPL-2.1-or-later; see
+  https://gitlab.freedesktop.org/libsecret/libsecret
+
+GTK / PyGObject / Python
+  UI toolkit and runtime. GTK/PyGObject: LGPL-2.1-or-later; Python: PSF License.
+  See the respective distribution notices.
+
+PyInstaller
+  Application bundler. GPL-2.0-with-PyInstaller-bootloader-exception;
+  see https://pyinstaller.org
+
+AppImage / appimagetool
+  AppImage runtime and packaging tool. MIT; see
+  https://github.com/AppImage/appimagekit and https://appimage.org
+
+Desktop themes/assets bundled with the PyInstaller build
+  Their respective licenses apply; the full bundled-binary inventory and license
+  mapping is produced as the SBOM/license inventory in the production plan (PROD-01/03).
+
+This notice is provided for compliance; the license texts in packaging/licenses/ and the
+source offer govern the bundled components.

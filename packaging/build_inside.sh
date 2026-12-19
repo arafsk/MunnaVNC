@@ -204,13 +204,20 @@ for line in out.splitlines():
     copied_libs.add(name)
     shutil.copy2(libpath, lib_dir / name)
 print(f"bundled rathole {rathole_version} from {rathole_asset} -> .real/rathole")
-license_src = Path("packaging/licenses/RATHOLE-APACHE-2.0.txt")
-if not license_src.is_file():
-    raise SystemExit("ERROR: packaging/licenses/RATHOLE-APACHE-2.0.txt missing")
+license_sources = {
+    "RATHOLE-APACHE-2.0.txt": "packaging/licenses/RATHOLE-APACHE-2.0.txt",
+    "TIGERVNC-LICENCE.txt": "packaging/licenses/TIGERVNC-LICENCE.txt",
+    "TIGERVNC-SOURCE-OFFER.txt": "packaging/licenses/TIGERVNC-SOURCE-OFFER.txt",
+    "THIRD_PARTY_NOTICE.txt": "packaging/licenses/THIRD_PARTY_NOTICE.txt",
+}
 licenses_out = share_dir / "licenses"
 licenses_out.mkdir(parents=True, exist_ok=True)
-shutil.copy2(license_src, licenses_out / "RATHOLE-APACHE-2.0.txt")
-print("bundled rathole Apache-2.0 license text")
+for name, src in license_sources.items():
+    path = Path(src)
+    if not path.is_file():
+        raise SystemExit(f"ERROR: {src} missing")
+    shutil.copy2(path, licenses_out / name)
+print(f"bundled {len(license_sources)} license/notice files")
 
 print(f"copied {len(copied_libs)} shared libraries into {lib_dir}")
 PY
@@ -226,13 +233,14 @@ cp resources/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/freevnc-serv
 # Desktop file sanity check
 desktop-file-validate "$APPDIR/freevnc-server.desktop"
 
-echo "==> Fetching appimagetool"
+echo "==> Fetching appimagetool 1.9.1 (pinned + hash-checked)"
 case "$ARCH" in
-  aarch64|arm64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage"; APPIMAGE_ARCH="aarch64" ;;
-  x86_64|amd64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"; APPIMAGE_ARCH="x86_64" ;;
+  aarch64|arm64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"; TOOL_SHA="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"; APPIMAGE_ARCH="aarch64" ;;
+  x86_64|amd64) TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"; TOOL_SHA="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"; APPIMAGE_ARCH="x86_64" ;;
   *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 curl -sSL -o /tmp/appimagetool.AppImage "$TOOL_URL"
+echo "$TOOL_SHA  /tmp/appimagetool.AppImage" | sha256sum -c -
 chmod +x /tmp/appimagetool.AppImage
 
 OUT="dist/FreeVNC-Server-${APPIMAGE_ARCH}.AppImage"
