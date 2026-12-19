@@ -1,0 +1,2 @@
+# Python dependency audit input (build tooling; the app runtime is stdlib + system GI)
+pyinstaller==6.22.3

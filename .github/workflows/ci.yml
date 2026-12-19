@@ -30,3 +30,29 @@ jobs:
           path: |
             /tmp/*.log
           if-no-files-found: ignore
+
+  security:
+    name: SBOM and scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: true
+      - name: Trivy filesystem scan
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo aquasecurity/trivy:0.77.0 \
+            fs --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+            --format table --exit-code 1 .
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: pip-audit (pinned build tool)
+        run: |
+          python3 -m pip install --quiet pip-audit
+          pip-audit -r requirements-audit.txt

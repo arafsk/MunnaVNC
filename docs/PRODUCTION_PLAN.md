@@ -50,13 +50,17 @@ not required for a production release of the current feature set.
   (x86_64 gnu `3e7d0d0f365120cd3cd351d147d1a12ee960c8068b464d4dd533a3821873b80e`,
   aarch64 musl `fa4a6fc63d86f8f1faa7c103a845e4715ce79a048455c0eec897b27237576564`);
   appimagetool 1.9.1 verified by SHA-256 (x86_64 `ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0`,
-  aarch64 `f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158`).
+  aarch64 `f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158`);
+  PyInstaller pinned to 6.22.3 (`requirements-audit.txt`).
   Rebuild succeeded and the clean-container check passes. Remaining: apt snapshot/lock and
   rebuild-to-same-hash verification (PROD-05).
-- **PROD-03 — SBOM and scans** (P0, 1–2 d, planned).
-  Generate an SBOM (Syft) per architecture; run dependency/secret/container scans
-  (Trivy, pip-audit, gitleaks) in CI; fail on high/critical unless a reviewed exception exists.
-  Acceptance: SBOM artifacts attached to releases; scan job green; findings triaged.
+- **PROD-03 — SBOM and scans** (P0, 1–2 d, security job added; GitHub run pending).
+  `ci.yml` now runs a `security` job: Syft SPDX SBOM (`anchore/sbom-action`), Trivy 0.77.0
+  filesystem scan (vuln+secret, HIGH/CRITICAL, unfixed ignored, exit 1), gitleaks with
+  `gitleaks.toml` (test/docs allowlist), and pip-audit on `requirements-audit.txt`
+  (PyInstaller 6.22.3). Local Trivy fs scan is clean. Remaining: GitHub run, per-arch/AppImage
+  and builder-image scans, SBOM attachment to releases, and findings triage (some covered by
+  PROD-05). Acceptance: scan job green on a PR; artifacts attached; exceptions reviewed.
 - **PROD-04 — Security review and disclosure** (P0, 3–5 d, planned).
   Threat model + targeted review of the file-drop endpoint, tunnel, auth/TLS, and engine patch;
   vulnerability disclosure policy/SLA; remediate findings. Acceptance: review report, remediation
@@ -78,10 +82,13 @@ not required for a production release of the current feature set.
   It requires repository secrets `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; arm64 clean-container
   verification is tracked in PROD-11. Acceptance: a test tag produces signed artifacts and a
   verified release; unsigned builds are rejected.
-- **PROD-08 — Signing key management** (P0, 0.5 d + ops, planned).
-  Key generation/backup/recovery, passphrase storage, verification instructions, rotation and
-  revocation; optionally keyless provenance attestation. Acceptance: documented runbook and
-  verified signature check.
+- **PROD-08 — Signing key management** (P0, 0.5 d + ops, runbook added; key/secrets pending).
+  `docs/SIGNING_RUNBOOK.md` covers offline key generation, backup/revocation certificates,
+  GitHub `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE` secrets and environment scoping, signing/
+  verification commands, rotation, compromise response, troubleshooting, and the keyless
+  attestation caveat. Remaining: generate/store the real key, configure the secrets, run a
+  test-tag release, and verify the published signature/ checksum. Acceptance: documented
+  runbook and a verified test-release signature.
 - **PROD-09 — Distribution/update channels** (P1, 2–5 d, planned).
   AppImage both arches; decide deb/rpm/flatpak/systemd; update mechanism (manual/zsync/update
   info); mirrors; download/verify instructions. Acceptance: users can install, update, and

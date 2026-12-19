@@ -35,7 +35,7 @@ RUN git clone --depth 1 --branch v1.16.2 https://github.com/TigerVNC/tigervnc.gi
     install -m 0755 /tmp/tigervnc/build/unix/w0vncserver/w0vncserver /usr/local/bin/w0vncserver && \
     rm -rf /tmp/tigervnc
 
-RUN python3 -m pip install --break-system-packages -q pyinstaller
+RUN python3 -m pip install --break-system-packages -q pyinstaller==6.22.3
 
 # rathole tunnel binary (Apache-2.0, v0.5.0) for integration tests.
 RUN set -eux; \

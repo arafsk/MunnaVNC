@@ -1,0 +1,15 @@
+title = "FreeVNC Server gitleaks configuration"
+
+[allowlist]
+description = "Test fixtures and documentation examples are not production secrets"
+paths = [
+  '''^tests/''',
+  '''^docs/''',
+  '''^packaging/licenses/''',
+]
+regexes = [
+  '''T7pass12''',
+  '''testpass123''',
+  '''appimage-fd-token''',
+  '''fd-token-123''',
+]
